@@ -1,25 +1,66 @@
 const { ZodError } = require("zod");
+const { Prisma } = require("@prisma/client");
 
 const errorHandler = (err, req, res, next) => {
+    if (res.headersSent) {
+        return next(err);
+    }
 
-    console.log(err);
-
-    if(err instanceof ZodError){
-
-        res.status(400).json({
-            success:false,
-            message:err.issues[0].message,
+    if (err instanceof ZodError) {
+        return res.status(400).json({
+            success: false,
+            message: err.issues?.[0]?.message || "Validation failed",
         });
+    }
 
+    if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid JSON payload",
+        });
+    }
+
+    if (
+        err instanceof Prisma.PrismaClientKnownRequestError ||
+        err?.name === "PrismaClientKnownRequestError"
+    ) {
+        if (err.code === "P2002") {
+            return res.status(409).json({
+                success: false,
+                message: "Resource already exists",
+            });
+        }
+
+        if (err.code === "P2025") {
+            return res.status(404).json({
+                success: false,
+                message: "Resource not found",
+            });
+        }
+
+        if (err.code === "P2003" || err.code === "P2023") {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid reference or identifier",
+            });
+        }
     }
 
     const statusCode = err.statusCode || 500;
-    
+
+    if (statusCode >= 500) {
+        console.error(err);
+    }
+
+    const message =
+        statusCode >= 500 && !err.statusCode
+            ? "Internal Server Error"
+            : err.message || "Internal Server Error";
+
     return res.status(statusCode).json({
         success: false,
-        message: err.message || "Internal Server Error",
+        message,
     });
+};
 
-}
-
-module.exports = errorHandler
+module.exports = errorHandler;

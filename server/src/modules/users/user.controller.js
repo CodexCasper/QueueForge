@@ -24,19 +24,24 @@ const updateProfile = asyncHandler(async(req,res) => {
     });
 });
 
-const changePassword = asyncHandler(async(req,res) =>{
-
-    const { currentPassword , newPassword } = req.body;
+const changePassword = asyncHandler(async (req, res) => {
+    const { currentPassword, newPassword } = req.body;
 
     const result = await userService.changePassword(
         req.user.id,
         currentPassword,
-        newPassword,
+        newPassword
     );
+
+    res.clearCookie("refreshToken", {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "strict",
+    });
 
     res.status(200).json({
         success: true,
-        data: result,
+        message: result.message,
     });
 });
 

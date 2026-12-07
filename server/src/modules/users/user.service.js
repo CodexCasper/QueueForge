@@ -1,12 +1,12 @@
+const bcrypt = require("bcrypt");
 const ApiError = require("../../utils/ApiError");
 const userRepository = require("./user.repository");
 
-const getProfile = async(userId) => {
-
+const getProfile = async (userId) => {
     const user = await userRepository.findById(userId);
 
-    if(!user) {
-        throw new ApiError(404 , "User not found");
+    if (!user) {
+        throw new ApiError(404, "User not found");
     }
 
     return {
@@ -19,18 +19,21 @@ const getProfile = async(userId) => {
     };
 };
 
-const updateProfile = async(userId , data) => {
-    
+const updateProfile = async (userId, data) => {
     const user = await userRepository.findById(userId);
 
-    if(!user) {
-        throw new ApiError(404 , "user not found");
-    };
+    if (!user) {
+        throw new ApiError(404, "User not found");
+    }
 
-    const updatedUser = await userRepository.updateProfile(
-        userId,
-        data
-    );
+    if (data.email && data.email !== user.email) {
+        const existingUser = await userRepository.findByEmail(data.email);
+        if (existingUser && existingUser.id !== userId) {
+            throw new ApiError(409, "Email already in use");
+        }
+    }
+
+    const updatedUser = await userRepository.updateProfile(userId, data);
 
     return {
         id: updatedUser.id,
@@ -40,47 +43,29 @@ const updateProfile = async(userId , data) => {
     };
 };
 
-const changePassword = async(
-    userId,
-    currentPassword,
-    newPassword,
-) => {
-
+const changePassword = async (userId, currentPassword, newPassword) => {
     const user = await userRepository.findById(userId);
 
-    if(!user) {
-        throw new ApiError(404,"User not found");
+    if (!user) {
+        throw new ApiError(404, "User not found");
     }
 
-    const isPassworValid = await bcrypt.compare(
+    const isPasswordValid = await bcrypt.compare(
         currentPassword,
-        user.password,
+        user.password
     );
 
-    if(!isPassworValid) {
-
-        throw new ApiError(
-            401,
-            "currentPassword is incorrect"
-        );
+    if (!isPasswordValid) {
+        throw new ApiError(401, "Current password is incorrect");
     }
 
-    const hashedPassword = await bcrypt.hash(
-        newPassword,
-        10
-    );
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-    await userRepository.updatePassword(
-        userId,
-        hashedPassword
-    );
+    await userRepository.updatePassword(userId, hashedPassword);
 
-    await userRepository.updateRefreshToken(
-        userId,
-        null
-    );
+    await userRepository.updateRefreshToken(userId, null);
 
-    return{
+    return {
         message: "Password changed successfully. Please login again.",
     };
 };
@@ -89,4 +74,4 @@ module.exports = {
     getProfile,
     updateProfile,
     changePassword,
-}
+};

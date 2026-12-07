@@ -1,30 +1,36 @@
+const ApiError = require("../../utils/ApiError");
 const dlqRepository = require("./dlq.repository");
 
 const getAllFailedJobs = async () => {
-
     return await dlqRepository.findAll();
-
-}
+};
 
 const deleteFailedJob = async (id) => {
-    
-    return await dlqRepository.deleteDLQJob(id);
+    const existing = await dlqRepository.findById(id);
 
-}
-
-const replayJob = async (id) => {
-
-    const deadLetterJob = await dlqRepository.findById(id);
-
-    if (!deadLetterJob) {
-        throw new Error("Dead Letter Job Not Found");
+    if (!existing) {
+        throw new ApiError(404, "Dead letter job not found");
     }
 
-    return dlqRepository.replayJob(deadLetterJob);
+    return await dlqRepository.deleteDLQJob(id);
+};
+
+const replayJob = async (id) => {
+    const result = await dlqRepository.replayDLQJob(id);
+
+    if (result.status === "NOT_FOUND") {
+        throw new ApiError(404, "Dead letter job not found");
+    }
+
+    if (result.status === "ALREADY_REPLAYED") {
+        throw new ApiError(409, "Dead letter job has already been replayed");
+    }
+
+    return result.job;
 };
 
 module.exports = {
     getAllFailedJobs,
     deleteFailedJob,
-    replayJob
-}
+    replayJob,
+};

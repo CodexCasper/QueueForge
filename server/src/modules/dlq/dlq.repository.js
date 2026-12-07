@@ -2,13 +2,11 @@
 const prisma = require("../../config/prisma");
 
 /**
- * Moves an exhausted job into the Dead Letter Queue.
+ * Archives an exhausted job into the Dead Letter Queue without deleting the Job row.
  *
  * Both operations run inside one database transaction:
- * 1. Create the DLQ record.
- * 2. Delete the original job.
- *
- * If either operation fails, the transaction rolls back.
+ * 1. Mark the original Job as FAILED and clear lock fields.
+ * 2. Create the DLQ archive snapshot linked to originalJobId.
  *
  * @param {Object} job - The exhausted job.
  * @param {string} failureReason - Reason for the final failure.
@@ -16,6 +14,19 @@ const prisma = require("../../config/prisma");
  */
 const moveJobToDLQ = async (job, failureReason) => {
     return prisma.$transaction(async (tx) => {
+        await tx.job.update({
+            where: {
+                id: job.id,
+            },
+            data: {
+                status: "FAILED",
+                workerId: null,
+                lockedAt: null,
+                leaseExpiresAt: null,
+                lastError: failureReason,
+            },
+        });
+
         const deadLetterJob = await tx.deadLetterJob.create({
             data: {
                 originalJobId: job.id,
@@ -25,12 +36,6 @@ const moveJobToDLQ = async (job, failureReason) => {
                 attempts: job.attempts,
                 maxAttempts: job.maxAttempts,
                 failureReason,
-            },
-        });
-
-        await tx.job.delete({
-            where: {
-                id: job.id,
             },
         });
 
@@ -80,37 +85,59 @@ const deleteDLQJob = async (id) => {
 };
 
 /**
- * Replays a failed job by creating a fresh pending job.
+ * Replays an archived DLQ job by resetting its linked original Job to PENDING
+ * and marking replayedAt on the DeadLetterJob record without deleting it.
  *
- * The new job starts with zero failed attempts.
- * The original DLQ record is deleted only after the
- * new job has been created successfully.
- *
- * Both operations are atomic.
- *
- * @param {Object} deadLetterJob - Original DLQ record.
- * @returns {Promise<Object>} Newly created pending job.
+ * @param {string} dlqId - DeadLetterJob ID.
+ * @returns {Promise<{status: "NOT_FOUND"|"ALREADY_REPLAYED"|"REPLAYED", job?: Object, deadLetterJob?: Object}>}
  */
-const replayJob = async (deadLetterJob) => {
+const replayDLQJob = async (dlqId) => {
     return prisma.$transaction(async (tx) => {
-        const newJob = await tx.job.create({
-            data: {
-                jobName: deadLetterJob.jobName,
-                payload: deadLetterJob.payload,
-                status: "PENDING",
-                priority: deadLetterJob.priority,
-                attempts: 0,
-                maxAttempts: deadLetterJob.maxAttempts,
-            },
-        });
+        const rows = await tx.$queryRaw`
+            SELECT *
+            FROM "DeadLetterJob"
+            WHERE id = ${dlqId}
+            FOR UPDATE
+        `;
+        const deadLetterJob = rows[0];
 
-        await tx.deadLetterJob.delete({
-            where: {
-                id: deadLetterJob.id,
-            },
-        });
+        if (!deadLetterJob) {
+            return { status: "NOT_FOUND" };
+        }
 
-        return newJob;
+        if (deadLetterJob.replayedAt !== null) {
+            return {
+                status: "ALREADY_REPLAYED",
+                deadLetterJob,
+            };
+        }
+
+        const updatedJobs = await tx.$queryRaw`
+            UPDATE "Job"
+            SET
+                status = 'PENDING'::"JobStatus",
+                attempts = 0,
+                "nextRunAt" = NOW(),
+                "workerId" = NULL,
+                "lockedAt" = NULL,
+                "leaseExpiresAt" = NULL,
+                "updatedAt" = NOW()
+            WHERE id = ${deadLetterJob.originalJobId}
+            RETURNING *;
+        `;
+
+        const updatedDlqs = await tx.$queryRaw`
+            UPDATE "DeadLetterJob"
+            SET "replayedAt" = NOW()
+            WHERE id = ${dlqId}
+            RETURNING *;
+        `;
+
+        return {
+            status: "REPLAYED",
+            job: updatedJobs[0],
+            deadLetterJob: updatedDlqs[0],
+        };
     });
 };
 
@@ -119,5 +146,6 @@ module.exports = {
     findAll,
     findById,
     deleteDLQJob,
-    replayJob,
+    replayDLQJob,
+    replayJob: replayDLQJob,
 };

@@ -4,55 +4,34 @@ const registerSchema = z.object({
     name: z
         .string()
         .trim()
-        .min(3, "Name must be atleast 3 characters long")
+        .min(3, "Name must be at least 3 characters long")
         .max(50, "Name can't be more than 50 characters"),
-    
+
     email: z
-          .string()
-          .trim()
-          .email("Invalid email password"),
-    
+        .string()
+        .trim()
+        .toLowerCase()
+        .email("Invalid email address"),
+
     password: z
-             .string()
-             .min(8 , "Password must be 8 characters Long")
-             .max(100 , "Password length can;t exceed 100 words"),      
+        .string()
+        .min(8, "Password must be at least 8 characters long")
+        .max(100, "Password length can't exceed 100 characters"),
 });
 
 const loginSchema = z.object({
     email: z
-         .string()
-         .trim()
-         .email("Invalid email password"),
-
-    password: z
-            .string()
-            .min(1, "Password is required"),   
-});
-
-const updateProfileSchema = z.object({
-    name: z
         .string()
         .trim()
-        .min(3, "Name must be alteast 3 characters long")
-        .max(50 , "Name must not exceeds 50 characters ")
-        .optional(),
-});
+        .toLowerCase()
+        .email("Invalid email address"),
 
-const changePasswordSchema = z.object({
-    currentPassword: z
-                    .string()
-                    .min(1, "Current Password is required"),
-
-    newPassword: z
+    password: z
         .string()
-        .min(8 , "New password must be 8 characters long")
-        .max(100 ,"Password Length can't exceed 100 characters"),               
+        .min(1, "Password is required"),
 });
-
 
 module.exports = {
     registerSchema,
     loginSchema,
-    updateProfileSchema,
-    changePasswordSchema
-}
+};

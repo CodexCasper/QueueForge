@@ -2,14 +2,17 @@
 const { processJob } = require("./processor");
 const jobsRepository = require("../modules/jobs/jobs.repository");
 const workersRepository = require("../modules/workers/workers.repository");
-const dlqRepository = require("../modules/dlq/dlq.repository");
 const sleep = require("../utils/sleep");
 
 const POLLING_INTERVAL = 5000;
 const HEARTBEAT_INTERVAL = 5000;
+const LEASE_DURATION_MS = 30000;
+const LEASE_RENEWAL_INTERVAL = 10000;
+const REAPER_INTERVAL = 10000;
 
 /**
- * Starts a background worker that claims and processes queued jobs.
+ * Starts a background worker that claims and processes queued jobs
+ * using fenced leases, periodic lease renewal, and expired-lease reclamation.
  *
  * The worker completes its current job before shutting down when it
  * receives SIGINT or SIGTERM.
@@ -19,12 +22,13 @@ const HEARTBEAT_INTERVAL = 5000;
 const startWorker = async () => {
     console.log("Starting worker...");
 
-    const workerName = `worker-${Date.now()}`;
+    const workerName = `worker-${Date.now()}-${process.pid}`;
     const worker = await workersRepository.createWorker(workerName);
 
     console.log(`${worker.workerName} registered...`);
 
     let isShuttingDown = false;
+    let isReaping = false;
 
     const handleShutdown = (signal) => {
         console.log(`Received ${signal}. Worker shutting down...`);
@@ -37,19 +41,48 @@ const startWorker = async () => {
     process.on("SIGINT", handleSigint);
     process.on("SIGTERM", handleSigterm);
 
+    const runReaper = async () => {
+        if (isReaping || isShuttingDown) {
+            return;
+        }
+        isReaping = true;
+        try {
+            const { requeuedCount, dlqCount } =
+                await jobsRepository.reclaimExpiredJobs();
+            if (requeuedCount > 0 || dlqCount > 0) {
+                console.log(
+                    `Reclaimed expired jobs — requeued: ${requeuedCount}, dlq: ${dlqCount}`
+                );
+            }
+        } catch (error) {
+            console.error("Expired lease reaper failed:", error.message);
+        } finally {
+            isReaping = false;
+        }
+    };
+
     const heartbeatInterval = setInterval(() => {
         workersRepository.updateHeartbeat(worker.id).catch((error) => {
             console.error("Worker heartbeat failed:", error.message);
         });
     }, HEARTBEAT_INTERVAL);
 
+    const reaperInterval = setInterval(() => {
+        runReaper();
+    }, REAPER_INTERVAL);
+
     try {
+        await runReaper();
+
         while (!isShuttingDown) {
             let processingJob;
 
             // Claiming errors are database/system errors, not job failures.
             try {
-                processingJob = await jobsRepository.claimNextJob();
+                processingJob = await jobsRepository.claimNextJob(
+                    worker.id,
+                    LEASE_DURATION_MS
+                );
             } catch (error) {
                 console.error("Failed to claim a job:", error.message);
                 await sleep(POLLING_INTERVAL);
@@ -62,31 +95,65 @@ const startWorker = async () => {
                 continue;
             }
 
+            let leaseLost = false;
+            const leaseRenewalInterval = setInterval(() => {
+                jobsRepository
+                    .renewJobLease(
+                        processingJob.id,
+                        worker.id,
+                        processingJob.leaseVersion,
+                        LEASE_DURATION_MS
+                    )
+                    .then((renewed) => {
+                        if (!renewed) {
+                            leaseLost = true;
+                            console.warn(
+                                `Lost lease while processing job ${processingJob.id}`
+                            );
+                        }
+                    })
+                    .catch((error) => {
+                        console.error(
+                            "Failed to renew job lease:",
+                            error.message
+                        );
+                    });
+            }, LEASE_RENEWAL_INTERVAL);
+
             // Only errors from the actual processor consume job attempts.
+            let processingError = null;
             try {
                 await processJob(processingJob);
-            } catch (processingError) {
-                console.error("Job processing failed:", processingError.message);
+            } catch (err) {
+                processingError = err;
+            } finally {
+                clearInterval(leaseRenewalInterval);
+            }
+
+            if (processingError) {
+                console.error(
+                    "Job processing failed:",
+                    processingError.message
+                );
 
                 try {
-                    const updatedJob = await jobsRepository.incrementAttempts(
-                        processingJob.id
+                    const failResult = await jobsRepository.failJob(
+                        processingJob.id,
+                        worker.id,
+                        processingJob.leaseVersion,
+                        processingError.message
                     );
 
-                    if (updatedJob.attempts < updatedJob.maxAttempts) {
-                        await jobsRepository.updateStatus(
-                            updatedJob.id,
-                            "PENDING"
+                    if (failResult.outcome === "RETRY_SCHEDULED") {
+                        console.log(
+                            `Job scheduled for retry in ${failResult.delayMs}ms.`
                         );
-
-                        console.log("Job scheduled for retry.");
+                    } else if (failResult.outcome === "MOVED_TO_DLQ") {
+                        console.log("Job archived to DLQ.");
                     } else {
-                        await dlqRepository.moveJobToDLQ(
-                            updatedJob,
-                            processingError.message
+                        console.warn(
+                            "Skipped failure update because lease was lost."
                         );
-
-                        console.log("Job moved to DLQ.");
                     }
                 } catch (persistenceError) {
                     console.error(
@@ -98,14 +165,28 @@ const startWorker = async () => {
                 continue;
             }
 
+            if (leaseLost) {
+                console.warn(
+                    `Skipping completion for job ${processingJob.id} after lease loss.`
+                );
+                continue;
+            }
+
             // Completion update is deliberately outside the processor catch.
             try {
-                await jobsRepository.updateStatus(
+                const completed = await jobsRepository.completeJob(
                     processingJob.id,
-                    "COMPLETED"
+                    worker.id,
+                    processingJob.leaseVersion
                 );
 
-                console.log("Job completed.");
+                if (completed) {
+                    console.log("Job completed.");
+                } else {
+                    console.warn(
+                        `Completion fenced out for job ${processingJob.id} (stale lease).`
+                    );
+                }
             } catch (error) {
                 console.error(
                     "Job processed, but completion status update failed:",
@@ -117,6 +198,7 @@ const startWorker = async () => {
         console.log("Cleaning up worker...");
 
         clearInterval(heartbeatInterval);
+        clearInterval(reaperInterval);
 
         process.off("SIGINT", handleSigint);
         process.off("SIGTERM", handleSigterm);

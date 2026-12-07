@@ -1,16 +1,15 @@
 const express = require("express");
-const jobsController = require("./jobs.controller")
+const jobsController = require("./jobs.controller");
 const authenticate = require("../../middleware/auth.middleware");
 
 const router = express.Router();
 
-router.post("/" ,authenticate, jobsController.createJob);
+router.post("/", authenticate, jobsController.createJob);
 
-router.get("/" ,authenticate, jobsController.getAllJobs);
+router.get("/", authenticate, jobsController.getAllJobs);
 
-router.get("/:id" ,authenticate, jobsController.getJobById);
+router.get("/:id", authenticate, jobsController.getJobById);
 
-router.patch("/:id/status" ,authenticate, jobsController.updateJobStatus);
-
+router.patch("/:id/retry", authenticate, jobsController.retryJob);
 
 module.exports = router;

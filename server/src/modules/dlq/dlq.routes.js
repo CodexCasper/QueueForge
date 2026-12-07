@@ -3,11 +3,11 @@ const { deleteFailedJob, getAllFailedJobs, replayJob } = require("./dlq.controll
 
 const router = express.Router();
 
-router.get("/" , getAllFailedJobs);
+router.get("/", getAllFailedJobs);
 
-router.delete("/:id" , deleteFailedJob);
+router.delete("/:id", deleteFailedJob);
 
-router.post("/:id/replay" , replayJob);
+router.patch("/:id/replay", replayJob);
 
 
 module.exports = router;

@@ -14,9 +14,7 @@ const authenticate = (req , res , next) => {
     const token = authHeader.split(" ")[1];
 
     try {
-        
         const decoded = verifyAccessToken(token);
-        console.log("Decoded:", decoded);
         req.user = {
             id: decoded.id,
             role: decoded.role,
@@ -24,11 +22,8 @@ const authenticate = (req , res , next) => {
 
         next();
     } catch (error) {
-        console.log(error);
-        next(
-            new ApiError(401 ,"Invalid or expired Access Token")
-        );
-    };
+        next(new ApiError(401, "Invalid or expired Access Token"));
+    }
 
 };
 

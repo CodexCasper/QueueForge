@@ -5,19 +5,12 @@ const authenticate = require("../../middleware/auth.middleware");
 
 const router = express.Router();
 
-router.post("/register" , authController.register);
+router.post("/register", authController.register);
 
-router.post("/login" , authController.login);
+router.post("/login", authController.login);
 
-router.post("/refresh" , authController.refreshAccessToken);
+router.post("/refresh", authController.refreshAccessToken);
 
-
-router.post("/logout" ,authenticate, authController.logout);
-
-router.get("/profile" ,authenticate, authController.getProfile);
-
-router.patch("/Updateprofile" , authenticate, authController.updateProfile);
-
-router.patch("/change-password" , authenticate, authController.changePassword);
+router.post("/logout", authenticate, authController.logout);
 
 module.exports = router;

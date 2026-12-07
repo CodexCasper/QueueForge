@@ -9,23 +9,32 @@ const prisma = require("../../config/prisma");
  */
 const findById = async(id) => {
 
-    return prisma.User.findUnique({
+    return prisma.user.findUnique({
         where:{
             id,
         },
     });
 };
 
+const findByEmail = async (email) => {
+    return prisma.user.findUnique({
+        where: {
+            email,
+        },
+    });
+};
+
 /**
- * @function findById
- * @description Finds a user by their unique ID.
+ * @function updateProfile
+ * @description Updates a user's profile fields.
  * @param {string} id - The unique ID of the user.
- * @returns {Promise<Object|null>} The user object if found, otherwise null.
+ * @param {Object} data - The profile fields to update.
+ * @returns {Promise<Object>} The updated user object.
  * @access private
  */
 const updateProfile = async(id , data) => {
 
-    return prisma.User.update({
+    return prisma.user.update({
         where:{
             id,
         },
@@ -43,7 +52,7 @@ const updateProfile = async(id , data) => {
  */
 const updatePassword = async(id , password) => {
 
-    return prisma.User.update({
+    return prisma.user.update({
         where:{
             id,
         },
@@ -64,7 +73,7 @@ const updatePassword = async(id , password) => {
  */
 const updateRefreshToken = async(id , refreshToken) => {
 
-    return prisma.User.update({
+    return prisma.user.update({
         where:{
             id,
         },
@@ -79,4 +88,5 @@ module.exports = {
     updateRefreshToken,
     updateProfile,
     findById,
-}
+    findByEmail,
+};

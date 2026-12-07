@@ -5,23 +5,24 @@ const ApiError = require("../../utils/ApiError");
 const {
     registerSchema,
     loginSchema,
-    updateProfileSchema,
-    changePasswordSchema,
 } = require("./auth.validation");
-const { success } = require("zod");
 
+const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
-const register = asyncHandler(async( req ,res) => {
+const getCookieOptions = () => ({
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+});
 
-    const validatedData = await registerSchema.parse(req.body);
+const register = asyncHandler(async (req, res) => {
+    const validatedData = registerSchema.parse(req.body);
 
     const result = await authService.register(validatedData);
 
-    res.cookie("refreshToken" , result.refreshToken, {  //res.cookie(NAME, VALUE, OPTIONS);
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production" ,
-        samesite: "Strict",
-        maxAge: 7 * 24 * 60 * 60 *1000,
+    res.cookie("refreshToken", result.refreshToken, {
+        ...getCookieOptions(),
+        maxAge: REFRESH_COOKIE_MAX_AGE,
     });
 
     return res.status(201).json({
@@ -31,20 +32,16 @@ const register = asyncHandler(async( req ,res) => {
             accessToken: result.accessToken,
         },
     });
-
 });
 
-const login = asyncHandler(async(req, res) => {
-
-    const validatedData = await loginSchema.parse(req.body);
+const login = asyncHandler(async (req, res) => {
+    const validatedData = loginSchema.parse(req.body);
 
     const result = await authService.login(validatedData);
 
-    res.cookie("refreshToken" , result.refreshToken , {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        samesite: "strict",
-        maxAge: 7 * 24 * 60 * 1000,
+    res.cookie("refreshToken", result.refreshToken, {
+        ...getCookieOptions(),
+        maxAge: REFRESH_COOKIE_MAX_AGE,
     });
 
     return res.status(200).json({
@@ -54,17 +51,14 @@ const login = asyncHandler(async(req, res) => {
             accessToken: result.accessToken,
         },
     });
-
 });
 
-
-const refreshAccessToken = asyncHandler(async(req, res) => {
-
+const refreshAccessToken = asyncHandler(async (req, res) => {
     const refreshToken = req.cookies?.refreshToken;
 
-    if(!refreshToken) {
+    if (!refreshToken) {
         throw new ApiError(401, "Refresh Token not found");
-    };
+    }
 
     const result = await authService.refreshAccessToken(refreshToken);
 
@@ -72,18 +66,12 @@ const refreshAccessToken = asyncHandler(async(req, res) => {
         success: true,
         data: result,
     });
-
 });
 
-const logout = asyncHandler(async(req, res) => {
-
+const logout = asyncHandler(async (req, res) => {
     await authService.logout(req.user.id);
 
-    res.clearCookie("refreshToken" , {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        samesite: "strict",
-    });
+    res.clearCookie("refreshToken", getCookieOptions());
 
     return res.status(200).json({
         success: true,
@@ -91,63 +79,9 @@ const logout = asyncHandler(async(req, res) => {
     });
 });
 
-
-const getProfile = asyncHandler(async(req,res) => {
-
-    const user = await authService.getProfile(req.user.id);
-
-    console.log(req.user);
-    
-    return res.status(200).json({
-        success: true,
-        data: user,
-    });
-});
-
-const updateProfile = asyncHandler(async(req, res) => {
-
-    const validatedData = updateProfileSchema.parse(req.body);
-
-    const user = await authService.updateUserProfile(
-        req.user.id,
-        validatedData,
-    );
-
-    return res.status(200).json({
-        success: true,
-        data: user,
-    });
-});
-
-const changePassword = asyncHandler(async(req ,res) => {
-
-    const validatedData = changePasswordSchema.parse(req.body);
-
-    const result = await authService.changePassword(
-        req.user.id,
-        validatedData.currentPassword,
-        validatedData.newPassword,
-    );
-
-    res.clearCookie("refreshToken" , {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        samesite: "strict",
-    });
-
-    return res.status(200).json({
-        success: true,
-        message: result.message,
-    });
-});
-
-
 module.exports = {
     register,
     login,
     refreshAccessToken,
     logout,
-    getProfile,
-    updateProfile,
-    changePassword,
 };

@@ -6,7 +6,7 @@ const userController = require("./user.controller")
 
 const {
     updateProfileSchema,
-    chnagePasswordSchema,
+    changePasswordSchema,
 } = require("./user.validation");
 
 
@@ -35,7 +35,7 @@ router.patch(
 router.patch(
     "/change-password",
     authenticate,
-    validate(chnagePasswordSchema),
+    validate(changePasswordSchema),
     userController.changePassword
 );
 

@@ -29,37 +29,56 @@ enum Role {
 }
 
 model Job {
-  id            String           @id @default(cuid())
-  jobName       String
-  payload       Json
-  status        JobStatus        @default(PENDING)
-  priority      Int              @default(0)
-  attempts      Int              @default(0)
-  maxAttempts   Int              @default(3)
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+  id             String          @id @default(cuid())
+  jobName        String
+  payload        Json
+  status         JobStatus       @default(PENDING)
+  priority       Int             @default(0)
+  attempts       Int             @default(0)
+  maxAttempts    Int             @default(3)
+  totalAttempts  Int             @default(0)
+  nextRunAt      DateTime        @default(now())
+  workerId       String?
+  lockedAt       DateTime?
+  leaseExpiresAt DateTime?
+  leaseVersion   Int             @default(0)
+  lastError      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  worker         worker?         @relation(fields: [workerId], references: [id], onDelete: SetNull)
+  deadLetterJobs DeadLetterJob[]
+
+  @@index([status, nextRunAt, priority, createdAt])
+  @@index([status, leaseExpiresAt])
 }
 
 model worker {
-  id                String           @id @default(cuid())
-  workerName        String
-  status            Workerstatus     @default(ACTIVE)
-  lastHeartBeat     DateTime         @default(now())
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
-} 
+  id            String       @id @default(cuid())
+  workerName    String
+  status        Workerstatus @default(ACTIVE)
+  lastHeartBeat DateTime     @default(now())
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
 
+  jobs          Job[]
+}
 
 model DeadLetterJob {
-  id              String         @id @default(cuid())
-  originalJobId   String     
-  jobName         String
-  payload         Json
-  priority        Int
-  attempts        Int
-  maxAttempts     Int
-  failureReason   String
-  failedAt        DateTime       @default(now())
+  id            String    @id @default(cuid())
+  originalJobId String
+  jobName       String
+  payload       Json
+  priority      Int
+  attempts      Int
+  maxAttempts   Int
+  failureReason String
+  failedAt      DateTime  @default(now())
+  replayedAt    DateTime?
+
+  job           Job       @relation(fields: [originalJobId], references: [id], onDelete: Restrict)
+
+  @@index([originalJobId])
 }
 
 model User {
