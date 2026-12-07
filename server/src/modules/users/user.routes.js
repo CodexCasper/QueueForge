@@ -32,7 +32,7 @@ router.patch(
     userController.updateProfile
 );
 
-router.update(
+router.patch(
     "/change-password",
     authenticate,
     validate(chnagePasswordSchema),

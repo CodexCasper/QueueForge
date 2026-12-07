@@ -27,10 +27,10 @@ const updateProfile = async(userId , data) => {
         throw new ApiError(404 , "user not found");
     };
 
-    const updatedUser = await userRepository.updateProfile({
+    const updatedUser = await userRepository.updateProfile(
         userId,
         data
-    });
+    );
 
     return {
         id: updatedUser.id,

@@ -5,8 +5,8 @@
  * 
  * @param {Object} job - The Claimed Job
  * @param {string} job.id - unique job indentifier
- * @param {string} job.jobname - name of the job
- * @param {string} job.payload - job-specific data
+ * @param {string} job.jobName - name of the job
+ * @param {Object} job.payload - job-specific data
  * @returns {Promise<void>} Resolves when processign succeeds
  * @throws {error} when simulatedd failure enabled
  */

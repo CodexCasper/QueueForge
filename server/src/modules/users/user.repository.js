@@ -29,7 +29,7 @@ const updateProfile = async(id , data) => {
         where:{
             id,
         },
-        data,
+        data: data,
     });
 };
 
