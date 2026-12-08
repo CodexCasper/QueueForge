@@ -64,28 +64,32 @@ const updatePassword = async(id , password) => {
 
 
 /**
- * @function updateRefreshToken
- * @description Updates the refresh token of a user.
+ * @function updatePasswordAndRevokeSessions
+ * @description Atomically sets a new password hash and revokes every active session
+ * for the user, so any previously issued refresh token stops working immediately.
  * @param {string} id - The unique ID of the user.
- * @param {string|null} refreshToken -  null to clear it.
- * @returns {Promise<Object>} The updated user object.
+ * @param {string} password - The new hashed password.
+ * @returns {Promise<void>}
  * @access private
  */
-const updateRefreshToken = async(id , refreshToken) => {
+const updatePasswordAndRevokeSessions = async (id, password) => {
 
-    return prisma.user.update({
-        where:{
-            id,
-        },
-        data: {
-            refreshToken,
-        },
+    await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+            where: { id },
+            data: { password },
+        });
+
+        await tx.session.updateMany({
+            where: { userId: id, revokedAt: null },
+            data: { revokedAt: new Date() },
+        });
     });
 };
 
 module.exports = {
     updatePassword,
-    updateRefreshToken,
+    updatePasswordAndRevokeSessions,
     updateProfile,
     findById,
     findByEmail,

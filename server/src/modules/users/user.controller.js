@@ -1,5 +1,6 @@
 const userService = require("./user.service");
-const asyncHandler = require("../../utils/asyncHandler")
+const asyncHandler = require("../../utils/asyncHandler");
+const { clearRefreshCookie } = require("../../config/cookies");
 
 const getProfile = asyncHandler(async(req,res) => {
 
@@ -33,11 +34,7 @@ const changePassword = asyncHandler(async (req, res) => {
         newPassword
     );
 
-    res.clearCookie("refreshToken", {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
-    });
+    clearRefreshCookie(res);
 
     res.status(200).json({
         success: true,

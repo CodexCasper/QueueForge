@@ -1,15 +1,20 @@
 const express = require("express");
 const jobsController = require("./jobs.controller");
 const authenticate = require("../../middleware/auth.middleware");
+const authorize = require("../../middleware/role.middleware");
 
 const router = express.Router();
 
-router.post("/", authenticate, jobsController.createJob);
+// Every jobs route requires a signed-in DEVELOPER or ADMIN; per-job ownership
+// is enforced in the service layer.
+router.use(authenticate, authorize("DEVELOPER", "ADMIN"));
 
-router.get("/", authenticate, jobsController.getAllJobs);
+router.post("/", jobsController.createJob);
 
-router.get("/:id", authenticate, jobsController.getJobById);
+router.get("/", jobsController.getAllJobs);
 
-router.patch("/:id/retry", authenticate, jobsController.retryJob);
+router.get("/:id", jobsController.getJobById);
+
+router.patch("/:id/retry", jobsController.retryJob);
 
 module.exports = router;

@@ -2,7 +2,7 @@ const asyncHandler = require("../../utils/asyncHandler");
 const jobsService = require("./jobs.service");
 
 const createJob = asyncHandler(async (req, res) => {
-    const job = await jobsService.createJob(req.body);
+    const job = await jobsService.createJob(req.body, req.user);
 
     res.status(201).json({
         success: true,
@@ -11,7 +11,7 @@ const createJob = asyncHandler(async (req, res) => {
 });
 
 const getAllJobs = asyncHandler(async (req, res) => {
-    const jobs = await jobsService.getAllJobs();
+    const jobs = await jobsService.getAllJobs(req.user);
 
     res.status(200).json({
         success: true,
@@ -21,7 +21,7 @@ const getAllJobs = asyncHandler(async (req, res) => {
 });
 
 const getJobById = asyncHandler(async (req, res) => {
-    const job = await jobsService.getJobById(req.params.id);
+    const job = await jobsService.getJobById(req.params.id, req.user);
 
     res.status(200).json({
         success: true,
@@ -30,7 +30,7 @@ const getJobById = asyncHandler(async (req, res) => {
 });
 
 const retryJob = asyncHandler(async (req, res) => {
-    const job = await jobsService.retryJob(req.params.id);
+    const job = await jobsService.retryJob(req.params.id, req.user);
 
     res.status(200).json({
         success: true,

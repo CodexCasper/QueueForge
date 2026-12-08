@@ -1,29 +1,28 @@
 const authService = require("../auth/auth.services");
 const asyncHandler = require("../../utils/asyncHandler");
 const ApiError = require("../../utils/ApiError");
+const {
+    REFRESH_COOKIE_NAME,
+    setRefreshCookie,
+    clearRefreshCookie,
+} = require("../../config/cookies");
 
 const {
     registerSchema,
     loginSchema,
 } = require("./auth.validation");
 
-const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-
-const getCookieOptions = () => ({
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
+const getRequestMeta = (req) => ({
+    userAgent: req.get("user-agent"),
+    ipAddress: req.ip,
 });
 
 const register = asyncHandler(async (req, res) => {
     const validatedData = registerSchema.parse(req.body);
 
-    const result = await authService.register(validatedData);
+    const result = await authService.register(validatedData, getRequestMeta(req));
 
-    res.cookie("refreshToken", result.refreshToken, {
-        ...getCookieOptions(),
-        maxAge: REFRESH_COOKIE_MAX_AGE,
-    });
+    setRefreshCookie(res, result.refreshToken);
 
     return res.status(201).json({
         success: true,
@@ -37,12 +36,9 @@ const register = asyncHandler(async (req, res) => {
 const login = asyncHandler(async (req, res) => {
     const validatedData = loginSchema.parse(req.body);
 
-    const result = await authService.login(validatedData);
+    const result = await authService.login(validatedData, getRequestMeta(req));
 
-    res.cookie("refreshToken", result.refreshToken, {
-        ...getCookieOptions(),
-        maxAge: REFRESH_COOKIE_MAX_AGE,
-    });
+    setRefreshCookie(res, result.refreshToken);
 
     return res.status(200).json({
         success: true,
@@ -54,24 +50,40 @@ const login = asyncHandler(async (req, res) => {
 });
 
 const refreshAccessToken = asyncHandler(async (req, res) => {
-    const refreshToken = req.cookies?.refreshToken;
+    const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME];
 
     if (!refreshToken) {
         throw new ApiError(401, "Refresh Token not found");
     }
 
-    const result = await authService.refreshAccessToken(refreshToken);
+    let result;
+    try {
+        result = await authService.refreshAccessToken(
+            refreshToken,
+            getRequestMeta(req)
+        );
+    } catch (error) {
+        // Any rejected refresh (invalid, expired, reused) invalidates the cookie client-side.
+        if (error.statusCode === 401) {
+            clearRefreshCookie(res);
+        }
+        throw error;
+    }
+
+    setRefreshCookie(res, result.refreshToken);
 
     return res.status(200).json({
         success: true,
-        data: result,
+        data: {
+            accessToken: result.accessToken,
+        },
     });
 });
 
 const logout = asyncHandler(async (req, res) => {
-    await authService.logout(req.user.id);
+    await authService.logout(req.cookies?.[REFRESH_COOKIE_NAME]);
 
-    res.clearCookie("refreshToken", getCookieOptions());
+    clearRefreshCookie(res);
 
     return res.status(200).json({
         success: true,

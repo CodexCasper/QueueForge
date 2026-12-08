@@ -15,6 +15,7 @@ function createInMemoryPrisma() {
         dlq: [],
         workers: [],
         users: [],
+        sessions: [],
         seq: 1,
     };
 
@@ -27,6 +28,7 @@ function createInMemoryPrisma() {
             state.dlq = [];
             state.workers = [];
             state.users = [];
+            state.sessions = [];
             state.seq = 1;
         },
         async $transaction(fn) {
@@ -42,6 +44,7 @@ function createInMemoryPrisma() {
                     priority: data.priority ?? 0,
                     attempts: data.attempts ?? 0,
                     maxAttempts: data.maxAttempts ?? 3,
+                    createdById: data.createdById ?? null,
                     createdAt: new Date(),
                     updatedAt: new Date(),
                 };
@@ -172,6 +175,47 @@ function createInMemoryPrisma() {
                 return user;
             },
         },
+        session: {
+            async create({ data }) {
+                if (state.sessions.some((s) => s.tokenHash === data.tokenHash)) {
+                    throw Object.assign(new Error("Unique violation"), {
+                        name: "PrismaClientKnownRequestError",
+                        code: "P2002",
+                    });
+                }
+                const record = {
+                    id: nextId("session"),
+                    revokedAt: null,
+                    replacedByTokenHash: null,
+                    userAgent: null,
+                    ipAddress: null,
+                    createdAt: new Date(),
+                    updatedAt: new Date(),
+                    ...data,
+                };
+                state.sessions.push(record);
+                return record;
+            },
+            async findUnique({ where }) {
+                return state.sessions.find((s) => s.tokenHash === where.tokenHash) || null;
+            },
+            async updateMany({ where, data }) {
+                const matches = state.sessions.filter(
+                    (s) =>
+                        (where.id === undefined || s.id === where.id) &&
+                        (where.userId === undefined || s.userId === where.userId) &&
+                        (where.familyId === undefined || s.familyId === where.familyId) &&
+                        (where.tokenHash === undefined || s.tokenHash === where.tokenHash) &&
+                        (where.revokedAt === undefined || s.revokedAt === where.revokedAt) &&
+                        (where.replacedByTokenHash === undefined ||
+                            s.replacedByTokenHash === where.replacedByTokenHash)
+                );
+                for (const session of matches) {
+                    Object.assign(session, data, { updatedAt: new Date() });
+                }
+                return { count: matches.length };
+            },
+        },
     };
 
     return client;
@@ -221,6 +265,9 @@ mockPrisma.$queryRaw = async (strings, ...values) => {
 
 const app = require("../src/app");
 const { generateAccessToken } = require("../src/config/jwt");
+
+// Workers, DLQ and metrics are ADMIN-only since Phase 4.
+const adminToken = generateAccessToken({ id: "admin-1", role: "ADMIN" });
 
 let server;
 let baseUrl;
@@ -369,6 +416,16 @@ test("Users module fixes prisma.user, schema import, bcrypt, and removes duplica
     });
     assert.equal(shortPw.status, 400);
 
+    // An active session exists before the password change
+    await mockPrisma.session.create({
+        data: {
+            userId: user.id,
+            tokenHash: "a".repeat(64),
+            familyId: "family-1",
+            expiresAt: new Date(Date.now() + 60000),
+        },
+    });
+
     const changedPw = await request("PATCH", "/api/users/change-password", {
         token,
         body: {
@@ -382,6 +439,8 @@ test("Users module fixes prisma.user, schema import, bcrypt, and removes duplica
     const updatedUser = await mockPrisma.user.findUnique({ where: { id: user.id } });
     assert.equal(await bcrypt.compare("NewLongPassword123!", updatedUser.password), true);
     assert.equal(updatedUser.refreshToken, null);
+    // Password change revokes every active session for the user
+    assert.ok(mockPrisma._state.sessions.every((s) => s.revokedAt instanceof Date));
 });
 
 test("Auth login returns 401 for unknown email and sets SameSite=Strict cookie", async () => {
@@ -402,6 +461,12 @@ test("Auth login returns 401 for unknown email and sets SameSite=Strict cookie",
     assert.ok(setCookie.includes("HttpOnly"));
     assert.ok(setCookie.includes("SameSite=Strict"));
     assert.ok(setCookie.includes("Max-Age=604800"));
+
+    // Only a hash of the refresh token is persisted, never the raw token
+    const rawRefreshToken = /refreshToken=([^;]+)/.exec(setCookie)[1];
+    assert.equal(mockPrisma._state.sessions.length, 1);
+    assert.notEqual(mockPrisma._state.sessions[0].tokenHash, rawRefreshToken);
+    assert.match(mockPrisma._state.sessions[0].tokenHash, /^[0-9a-f]{64}$/);
 });
 
 test("Metrics endpoint reflects Archive DLQ counts without double-counting", async () => {
@@ -433,7 +498,7 @@ test("Metrics endpoint reflects Archive DLQ counts without double-counting", asy
         lastHeartBeat: new Date(),
     });
 
-    const res = await request("GET", "/api/metrics");
+    const res = await request("GET", "/api/metrics", { token: adminToken });
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.data, {
         jobs: {
@@ -479,18 +544,18 @@ test("DLQ uses PATCH /:id/replay, preserves archive with replayedAt, and rejects
     });
 
     // Old POST method returns 404
-    const wrongMethod = await request("POST", "/api/dlq/dlq-1/replay");
+    const wrongMethod = await request("POST", "/api/dlq/dlq-1/replay", { token: adminToken });
     assert.equal(wrongMethod.status, 404);
 
     // Missing DLQ ID returns 404
-    const missingReplay = await request("PATCH", "/api/dlq/missing/replay");
+    const missingReplay = await request("PATCH", "/api/dlq/missing/replay", { token: adminToken });
     assert.equal(missingReplay.status, 404);
 
-    const missingDelete = await request("DELETE", "/api/dlq/missing");
+    const missingDelete = await request("DELETE", "/api/dlq/missing", { token: adminToken });
     assert.equal(missingDelete.status, 404);
 
     // Valid PATCH replay resets original Job (preserving ID) and marks replayedAt without deleting DLQ row
-    const replay = await request("PATCH", "/api/dlq/dlq-1/replay");
+    const replay = await request("PATCH", "/api/dlq/dlq-1/replay", { token: adminToken });
     assert.equal(replay.status, 200);
     assert.equal(replay.body.success, true);
     assert.equal(replay.body.data.id, origJob.id);
@@ -502,12 +567,12 @@ test("DLQ uses PATCH /:id/replay, preserves archive with replayedAt, and rejects
     assert.equal(mockPrisma._state.jobs.length, 1);
 
     // Replaying an already-replayed DLQ entry returns 409 Conflict
-    const secondReplay = await request("PATCH", "/api/dlq/dlq-1/replay");
+    const secondReplay = await request("PATCH", "/api/dlq/dlq-1/replay", { token: adminToken });
     assert.equal(secondReplay.status, 409);
 });
 
 test("Workers GET /:id returns 404 when worker does not exist", async () => {
-    const res = await request("GET", "/api/workers/missing-worker");
+    const res = await request("GET", "/api/workers/missing-worker", { token: adminToken });
     assert.equal(res.status, 404);
     assert.equal(res.body.success, false);
 });

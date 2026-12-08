@@ -61,9 +61,7 @@ const changePassword = async (userId, currentPassword, newPassword) => {
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-    await userRepository.updatePassword(userId, hashedPassword);
-
-    await userRepository.updateRefreshToken(userId, null);
+    await userRepository.updatePasswordAndRevokeSessions(userId, hashedPassword);
 
     return {
         message: "Password changed successfully. Please login again.",

@@ -1,6 +1,9 @@
+const crypto = require("node:crypto");
 const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
 const authRepository = require("./auth.repository");
 const ApiError = require("../../utils/ApiError");
+const hashToken = require("../../utils/tokenHash");
 
 const {
     generateAccessToken,
@@ -8,7 +11,49 @@ const {
     verifyRefreshToken,
 } = require("../../config/jwt");
 
-const register = async ({ name, email, password }) => {
+const MAX_USER_AGENT_LENGTH = 255;
+
+const toPublicUser = (user) => ({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+});
+
+/**
+ * Issues an access token plus a refresh token and persists the session.
+ * The raw refresh token is returned to the caller (for the cookie) but only its
+ * SHA-256 hash is stored.
+ *
+ * @param {Object} user - User record.
+ * @param {Object} meta - { userAgent, ipAddress } captured from the request.
+ * @param {string} [familyId] - Rotation family; a new one is created when omitted.
+ */
+const issueSession = async (user, meta = {}, familyId = crypto.randomUUID()) => {
+    const accessToken = generateAccessToken({ id: user.id, role: user.role });
+    const refreshToken = generateRefreshToken({
+        id: user.id,
+        familyId,
+        jti: crypto.randomUUID(),
+    });
+
+    const { exp } = jwt.decode(refreshToken);
+
+    const sessionData = {
+        userId: user.id,
+        tokenHash: hashToken(refreshToken),
+        familyId,
+        userAgent: meta.userAgent
+            ? String(meta.userAgent).slice(0, MAX_USER_AGENT_LENGTH)
+            : null,
+        ipAddress: meta.ipAddress || null,
+        expiresAt: new Date(exp * 1000),
+    };
+
+    return { accessToken, refreshToken, sessionData };
+};
+
+const register = async ({ name, email, password }, meta = {}) => {
     const existingUser = await authRepository.findByEmail(email);
 
     if (existingUser) {
@@ -23,29 +68,17 @@ const register = async ({ name, email, password }) => {
         password: hashedPassword,
     });
 
-    const payload = {
-        id: user.id,
-        role: user.role,
-    };
-
-    const accessToken = generateAccessToken(payload);
-    const refreshToken = generateRefreshToken(payload);
-
-    await authRepository.updateRefreshToken(user.id, refreshToken);
+    const { accessToken, refreshToken, sessionData } = await issueSession(user, meta);
+    await authRepository.createSession(sessionData);
 
     return {
-        user: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-        },
+        user: toPublicUser(user),
         accessToken,
         refreshToken,
     };
 };
 
-const login = async ({ email, password }) => {
+const login = async ({ email, password }, meta = {}) => {
     const user = await authRepository.findByEmail(email);
 
     if (!user) {
@@ -58,62 +91,78 @@ const login = async ({ email, password }) => {
         throw new ApiError(401, "Invalid email or password");
     }
 
-    const payload = {
-        id: user.id,
-        role: user.role,
-    };
-
-    const accessToken = generateAccessToken(payload);
-    const refreshToken = generateRefreshToken(payload);
-
-    await authRepository.updateRefreshToken(user.id, refreshToken);
+    const { accessToken, refreshToken, sessionData } = await issueSession(user, meta);
+    await authRepository.createSession(sessionData);
 
     return {
-        user: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-        },
+        user: toPublicUser(user),
         accessToken,
         refreshToken,
     };
 };
 
-const refreshAccessToken = async (refreshToken) => {
-    let decoded;
+/**
+ * Rotates a refresh token.
+ *
+ * - Unknown / invalid / expired token  -> 401
+ * - Token that was already rotated or revoked (reuse) -> the whole family is revoked, 401
+ * - Valid token -> old session marked rotated, successor created in the same family
+ */
+const refreshAccessToken = async (refreshToken, meta = {}) => {
     try {
-        decoded = verifyRefreshToken(refreshToken);
+        verifyRefreshToken(refreshToken);
     } catch (error) {
         throw new ApiError(401, "Invalid or expired refresh token");
     }
 
-    const user = await authRepository.findById(decoded.id);
+    const session = await authRepository.findSessionByTokenHash(
+        hashToken(refreshToken)
+    );
 
-    if (!user || user.refreshToken !== refreshToken) {
+    if (!session) {
         throw new ApiError(401, "Refresh token invalid");
     }
 
-    const payload = {
-        id: user.id,
-        role: user.role,
-    };
+    if (session.revokedAt !== null || session.replacedByTokenHash !== null) {
+        await authRepository.revokeSessionFamily(session.familyId);
+        throw new ApiError(401, "Refresh token reuse detected. Please log in again.");
+    }
 
-    const accessToken = generateAccessToken(payload);
+    if (session.expiresAt.getTime() <= Date.now()) {
+        throw new ApiError(401, "Invalid or expired refresh token");
+    }
+
+    const user = await authRepository.findById(session.userId);
+
+    if (!user) {
+        throw new ApiError(401, "Refresh token invalid");
+    }
+
+    const { accessToken, refreshToken: newRefreshToken, sessionData } =
+        await issueSession(user, meta, session.familyId);
+
+    const successor = await authRepository.rotateSession(session.id, sessionData);
+
+    if (!successor) {
+        // Lost a race: another request rotated this token first, so it was presented twice.
+        await authRepository.revokeSessionFamily(session.familyId);
+        throw new ApiError(401, "Refresh token reuse detected. Please log in again.");
+    }
 
     return {
         accessToken,
+        refreshToken: newRefreshToken,
     };
 };
 
-const logout = async (userId) => {
-    const user = await authRepository.findById(userId);
-
-    if (!user) {
-        throw new ApiError(404, "User not found");
+/**
+ * Revokes the session identified by the presented refresh token. Idempotent:
+ * an absent or unknown token is not an error.
+ */
+const logout = async (refreshToken) => {
+    if (refreshToken) {
+        await authRepository.revokeSessionByTokenHash(hashToken(refreshToken));
     }
-
-    await authRepository.updateRefreshToken(userId, null);
 
     return {
         message: "User logged out successfully",

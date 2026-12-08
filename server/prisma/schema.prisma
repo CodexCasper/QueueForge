@@ -43,14 +43,17 @@ model Job {
   leaseExpiresAt DateTime?
   leaseVersion   Int             @default(0)
   lastError      String?
+  createdById    String?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
   worker         worker?         @relation(fields: [workerId], references: [id], onDelete: SetNull)
+  createdBy      User?           @relation("JobCreator", fields: [createdById], references: [id], onDelete: SetNull)
   deadLetterJobs DeadLetterJob[]
 
   @@index([status, nextRunAt, priority, createdAt])
   @@index([status, leaseExpiresAt])
+  @@index([createdById])
 }
 
 model worker {
@@ -87,7 +90,30 @@ model User {
   email           String         @unique
   password        String
   role            Role           @default(DEVELOPER)
+  /// @deprecated Plaintext refresh tokens are no longer stored or read; sessions live in the Session table.
   refreshToken    String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
+
+  sessions        Session[]
+  jobsCreated     Job[]          @relation("JobCreator")
+}
+
+model Session {
+  id                  String    @id @default(uuid())
+  userId              String
+  tokenHash           String    @unique
+  familyId            String
+  userAgent           String?
+  ipAddress           String?
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  replacedByTokenHash String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
 }

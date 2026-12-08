@@ -2,7 +2,8 @@ const express = require("express");
 
 const validate = require("../../middleware/validate.middleware");
 const authenticate = require("../../middleware/auth.middleware");
-const userController = require("./user.controller")
+const authorize = require("../../middleware/role.middleware");
+const userController = require("./user.controller");
 
 const {
     updateProfileSchema,
@@ -10,7 +11,10 @@ const {
 } = require("./user.validation");
 
 
-const router = express.Router()
+const router = express.Router();
+
+// Every users route requires a signed-in DEVELOPER or ADMIN.
+router.use(authenticate, authorize("DEVELOPER", "ADMIN"));
 
 /**
  * @route GET api/users/me
@@ -19,22 +23,16 @@ const router = express.Router()
  * @note here we do not want api/users/123 bcoz that we have already verified through middleware
  * it prevents users from accessing other user profile by preventing api/users/456
  */
-router.get(
-    "/me",
-    authenticate,
-    userController.getProfile
-);
+router.get("/me", userController.getProfile);
 
 router.patch(
     "/me",
-    authenticate,
     validate(updateProfileSchema),
     userController.updateProfile
 );
 
 router.patch(
     "/change-password",
-    authenticate,
     validate(changePasswordSchema),
     userController.changePassword
 );

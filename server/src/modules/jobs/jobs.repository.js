@@ -29,11 +29,13 @@ const create = async (jobData) => {
 };
 
 /**
- * Retrieve all the jobs, newest first
- * @returns {Promise<Object[]>} All jobs
+ * Retrieve jobs, newest first.
+ * @param {Object} [where={}] - Optional Prisma `where` filter (used for ownership scoping).
+ * @returns {Promise<Object[]>} Matching jobs
  */
-const findAll = async () => {
+const findAll = async (where = {}) => {
     return prisma.job.findMany({
+        where,
         orderBy: {
             createdAt: "desc",
         },

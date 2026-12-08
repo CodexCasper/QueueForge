@@ -1,5 +1,6 @@
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
 
 const jobsRouter = require("./modules/jobs/jobs.routes");
@@ -11,12 +12,21 @@ const userRoutes = require("./modules/users/user.routes");
 
 
 const errorHandler = require("./middleware/error.middleware");
+const { createAuthLimiter, createApiLimiter } = require("./middleware/rateLimit.middleware");
+const { getCorsOptions } = require("./config/cors");
 const ApiError = require("./utils/ApiError");
 
 const app = express();
 
+// Behind a reverse proxy, set TRUST_PROXY (e.g. 1) so rate limiting sees client IPs.
+if (process.env.TRUST_PROXY) {
+    const trustProxy = Number(process.env.TRUST_PROXY);
+    app.set("trust proxy", Number.isNaN(trustProxy) ? process.env.TRUST_PROXY : trustProxy);
+}
+
 //Middlewares
-app.use(cors());
+app.use(helmet());
+app.use(cors(getCorsOptions()));
 app.use(express.json());
 app.use(cookieParser());
 
@@ -27,11 +37,13 @@ app.get("/", (req, res) => {
     });
 });
 
+app.use("/api", createApiLimiter());
+app.use("/api/auth", createAuthLimiter(), authRoutes);
+
 app.use("/api/jobs" , jobsRouter);
 app.use("/api/dlq" , dlqRoutes);
 app.use("/api/workers" , workersRoutes);
 app.use("/api/metrics" , metricsRoutes);
-app.use("/api/auth" , authRoutes);
 app.use("/api/users" , userRoutes);
 
 app.use((req, res, next) => {
