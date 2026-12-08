@@ -1,0 +1,628 @@
+openapi: 3.0.3
+info:
+  title: QueueForge API
+  version: 1.0.0
+  description: >
+    PostgreSQL-backed distributed background job queue API with atomic SKIP LOCKED
+    claiming, fenced leases, exponential backoff, Archive Dead-Letter Queue (DLQ),
+    session-rotated JWT authentication, RBAC, and Prometheus observability.
+servers:
+  - url: http://localhost:5000
+    description: Local / Docker Compose API server
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Users
+  - name: Jobs
+  - name: Workers
+  - name: DLQ
+  - name: Metrics
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: Resource not found
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [DEVELOPER, ADMIN]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Job:
+      type: object
+      properties:
+        id:
+          type: string
+        jobName:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [PENDING, PROCESSING, COMPLETED, FAILED]
+        priority:
+          type: integer
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        totalAttempts:
+          type: integer
+        nextRunAt:
+          type: string
+          format: date-time
+        workerId:
+          type: string
+          nullable: true
+        lockedAt:
+          type: string
+          format: date-time
+          nullable: true
+        leaseExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        leaseVersion:
+          type: integer
+        lastError:
+          type: string
+          nullable: true
+        createdById:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Worker:
+      type: object
+      properties:
+        id:
+          type: string
+        workerName:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        lastHeartBeat:
+          type: string
+          format: date-time
+        isHealthy:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    DeadLetterJob:
+      type: object
+      properties:
+        id:
+          type: string
+        originalJobId:
+          type: string
+        jobName:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        priority:
+          type: integer
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        failureReason:
+          type: string
+        failedAt:
+          type: string
+          format: date-time
+        replayedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    Metrics:
+      type: object
+      properties:
+        jobs:
+          type: object
+          properties:
+            total: { type: integer }
+            pending: { type: integer }
+            processing: { type: integer }
+            completed: { type: integer }
+            failed: { type: integer }
+        workers:
+          type: object
+          properties:
+            active: { type: integer }
+            inactive: { type: integer }
+        dlq:
+          type: object
+          properties:
+            total: { type: integer }
+        pendingJobs: { type: integer }
+        readyJobs: { type: integer }
+        delayedJobs: { type: integer }
+        processingJobs: { type: integer }
+        completedJobs: { type: integer }
+        failedJobs: { type: integer }
+        totalJobs: { type: integer }
+        dlqCount: { type: integer }
+        activeDlqCount: { type: integer }
+        totalDlqCount: { type: integer }
+        totalRetries: { type: integer }
+        activeWorkers: { type: integer }
+        staleWorkers: { type: integer }
+        inactiveWorkers: { type: integer }
+        totalWorkers: { type: integer }
+        avgExecutionDurationMs: { type: number }
+        avgQueueWaitMs: { type: number }
+
+  responses:
+    BadRequest:
+      description: Validation or malformed input error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Unauthorized:
+      description: Missing, invalid, expired, or reused credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Forbidden:
+      description: Insufficient permissions or cross-user access denied
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Conflict:
+      description: State transition or uniqueness conflict
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+paths:
+  /:
+    get:
+      tags: [Health]
+      summary: API root ping
+      responses:
+        "200":
+          description: API is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  message: { type: string, example: QueueForge API is running }
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Database-backed readiness/health check
+      responses:
+        "200":
+          description: Database connected
+        "503":
+          description: Database disconnected
+
+  /openapi.yaml:
+    get:
+      tags: [Health]
+      summary: Download OpenAPI 3.0.3 YAML specification
+      responses:
+        "200":
+          description: OpenAPI YAML document
+          content:
+            text/yaml:
+              schema:
+                type: string
+
+  /metrics:
+    get:
+      tags: [Metrics]
+      summary: Prometheus text exposition metrics (ADMIN unless METRICS_PUBLIC=true)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Prometheus metrics payload
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new DEVELOPER account and set refresh cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, minLength: 3, maxLength: 50 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 100 }
+      responses:
+        "201":
+          description: Registered and authenticated
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate user, create hashed Session, and set httpOnly refresh cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Authenticated
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh cookie and issue a new access JWT (revokes family on reuse)
+      security:
+        - refreshCookie: []
+      responses:
+        "200":
+          description: New access token issued and refresh cookie rotated
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke active session from refresh cookie and clear cookie
+      security:
+        - refreshCookie: []
+      responses:
+        "200":
+          description: Logged out
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/users/me:
+    get:
+      tags: [Users]
+      summary: Get current authenticated user profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: User profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Users]
+      summary: Update current user's name or email
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                email: { type: string, format: email }
+      responses:
+        "200":
+          description: Profile updated
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/users/change-password:
+    patch:
+      tags: [Users]
+      summary: Change password and revoke all active sessions
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, minLength: 1 }
+                newPassword: { type: string, minLength: 8, maxLength: 100 }
+      responses:
+        "200":
+          description: Password changed and sessions revoked
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/jobs:
+    post:
+      tags: [Jobs]
+      summary: Enqueue a new background job
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jobName, payload]
+              properties:
+                jobName: { type: string, minLength: 1, maxLength: 100 }
+                payload: { type: object, additionalProperties: true }
+                priority: { type: integer, minimum: -100, maximum: 100, default: 0 }
+                maxAttempts: { type: integer, minimum: 1, maximum: 20, default: 3 }
+      responses:
+        "201":
+          description: Job enqueued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/Job" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    get:
+      tags: [Jobs]
+      summary: List jobs (ADMIN sees all; DEVELOPER sees own + unowned)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  count: { type: integer }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/jobs/{id}:
+    get:
+      tags: [Jobs]
+      summary: Get job details by ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Job details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/jobs/{id}/retry:
+    patch:
+      tags: [Jobs]
+      summary: Atomically retry a FAILED job
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Job reset to PENDING with attempts=0
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/workers:
+    get:
+      tags: [Workers]
+      summary: List all registered workers with computed isHealthy flag (ADMIN only)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of workers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Worker" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/workers/{id}:
+    get:
+      tags: [Workers]
+      summary: Get worker details by ID (ADMIN only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Worker details
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/dlq:
+    get:
+      tags: [DLQ]
+      summary: List Dead-Letter Queue archive records (ADMIN only)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of DeadLetterJob records
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/DeadLetterJob" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/dlq/{id}/replay:
+    patch:
+      tags: [DLQ]
+      summary: Atomically replay a Dead-Letter Queue entry back to PENDING (ADMIN only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Job replayed and replayedAt recorded
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/dlq/{id}:
+    delete:
+      tags: [DLQ]
+      summary: Delete a Dead-Letter Queue archive record (ADMIN only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/metrics:
+    get:
+      tags: [Metrics]
+      summary: Get enriched queue, DLQ, worker health, and telemetry metrics (ADMIN only)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: QueueForge metrics snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/Metrics" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }

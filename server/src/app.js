@@ -1,3 +1,5 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -72,6 +74,22 @@ app.get("/health", async (req, res) => {
             database: "disconnected",
         });
     }
+});
+
+const openApiCandidates = [
+    path.resolve(__dirname, "../../docs/openapi.yaml"),
+    path.resolve(__dirname, "../docs/openapi.yaml"),
+];
+
+app.get(["/openapi.yaml", "/api/docs/openapi.yaml"], (req, res, next) => {
+    const specPath = openApiCandidates.find((candidate) =>
+        fs.existsSync(candidate)
+    );
+    if (!specPath) {
+        return next(new ApiError(404, "OpenAPI specification not found"));
+    }
+    res.setHeader("Content-Type", "text/yaml; charset=utf-8");
+    return res.status(200).send(fs.readFileSync(specPath, "utf8"));
 });
 
 app.use("/api", createApiLimiter());
