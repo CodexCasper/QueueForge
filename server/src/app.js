@@ -14,6 +14,7 @@ const userRoutes = require("./modules/users/user.routes");
 const errorHandler = require("./middleware/error.middleware");
 const { createAuthLimiter, createApiLimiter } = require("./middleware/rateLimit.middleware");
 const { getCorsOptions } = require("./config/cors");
+const prisma = require("./config/prisma");
 const ApiError = require("./utils/ApiError");
 
 const app = express();
@@ -35,6 +36,23 @@ app.get("/", (req, res) => {
         success: true,
         message: "QueueForge API is running",
     });
+});
+
+app.get("/health", async (req, res) => {
+    try {
+        await prisma.$queryRaw`SELECT 1`;
+        return res.status(200).json({
+            success: true,
+            status: "ok",
+            database: "connected",
+        });
+    } catch (error) {
+        return res.status(503).json({
+            success: false,
+            status: "degraded",
+            database: "disconnected",
+        });
+    }
 });
 
 app.use("/api", createApiLimiter());

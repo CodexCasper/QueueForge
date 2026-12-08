@@ -1,0 +1,108 @@
+name: QueueForge CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+      - "feature/**"
+
+jobs:
+  test:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: queueforge
+          POSTGRES_PASSWORD: queueforge_test_password
+          POSTGRES_DB: queueforge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U queueforge -d queueforge_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://queueforge:queueforge_test_password@localhost:5432/queueforge_test
+      JWT_ACCESS_SECRET: ci-test-access-secret-minimum-32-chars
+      JWT_REFRESH_SECRET: ci-test-refresh-secret-minimum-32-chars
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      CORS_ORIGIN: http://localhost:5173
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Generate Prisma Client
+        working-directory: server
+        run: ./node_modules/.bin/prisma generate
+
+      - name: Apply Prisma migrations
+        working-directory: server
+        run: ./node_modules/.bin/prisma migrate deploy
+
+      - name: Run automated tests
+        working-directory: server
+        run: npm test
+
+  docker:
+    name: Docker Compose & Image Builds
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Migrator image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          target: migrator
+          push: false
+          load: false
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          target: api
+          push: false
+          load: false
+
+      - name: Build Worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          target: worker
+          push: false
+          load: false

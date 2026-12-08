@@ -1,0 +1,15 @@
+node_modules
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.agents
+.claude
+.windsurf
+skills-lock.json
+tests
+coverage
+*.log
+npm-debug.log*
+src/generated
