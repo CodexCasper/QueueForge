@@ -24,7 +24,9 @@ const errorHandler = (err, req, res, next) => {
         err instanceof Prisma.PrismaClientKnownRequestError ||
         err?.name === "PrismaClientKnownRequestError"
     ) {
-        if (err.code === "P2002") {
+        const driverCode = err.meta?.driverAdapterError?.cause?.originalCode;
+
+        if (err.code === "P2002" || driverCode === "23505") {
             return res.status(409).json({
                 success: false,
                 message: "Resource already exists",
@@ -38,7 +40,12 @@ const errorHandler = (err, req, res, next) => {
             });
         }
 
-        if (err.code === "P2003" || err.code === "P2023") {
+        if (
+            err.code === "P2003" ||
+            err.code === "P2023" ||
+            driverCode === "23001" ||
+            driverCode === "23503"
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid reference or identifier",
