@@ -1,5 +1,8 @@
 const { ZodError } = require("zod");
 const { Prisma } = require("@prisma/client");
+const { createLogger } = require("../utils/logger");
+
+const logger = createLogger("api");
 
 const errorHandler = (err, req, res, next) => {
     if (res.headersSent) {
@@ -56,7 +59,13 @@ const errorHandler = (err, req, res, next) => {
     const statusCode = err.statusCode || 500;
 
     if (statusCode >= 500) {
-        console.error(err);
+        logger.error("unhandled_error", err.message || "Unhandled error", {
+            requestId: req?.requestId || null,
+            method: req?.method || null,
+            path: req?.originalUrl || null,
+            statusCode,
+            stack: err.stack,
+        });
     }
 
     const message =

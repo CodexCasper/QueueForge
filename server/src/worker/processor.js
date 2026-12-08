@@ -1,4 +1,7 @@
 const sleep = require("../utils/sleep");
+const { createLogger } = require("../utils/logger");
+
+const logger = createLogger("worker");
 
 /**
  * Simulates execution of a background job.
@@ -14,7 +17,10 @@ const sleep = require("../utils/sleep");
  * @returns {Promise<void>}
  */
 const processJob = async (job, { signal } = {}) => {
-    console.log(`Processing: ${job.jobName} (ID: ${job.id})... `);
+    logger.debug("job_processing", `Processing ${job.jobName}`, {
+        jobId: job.id,
+        jobName: job.jobName,
+    });
 
     const payload = job.payload ?? {};
     const delayMs =
@@ -44,7 +50,10 @@ const processJob = async (job, { signal } = {}) => {
         );
     }
 
-    console.log(`Job Finished: ${job.jobName} (Id: ${job.id})`);
+    logger.debug("job_finished", `Finished ${job.jobName}`, {
+        jobId: job.id,
+        jobName: job.jobName,
+    });
 };
 
 module.exports = {

@@ -4,6 +4,10 @@ const { processJob } = require("./processor");
 const jobsRepository = require("../modules/jobs/jobs.repository");
 const workersRepository = require("../modules/workers/workers.repository");
 const sleep = require("../utils/sleep");
+const { createLogger } = require("../utils/logger");
+const telemetry = require("../utils/telemetry");
+
+const logger = createLogger("worker");
 
 const DEFAULT_CONCURRENCY = 1;
 const MIN_CONCURRENCY = 1;
@@ -114,15 +118,21 @@ const startWorker = async (options = {}) => {
     const registerSignals = options.registerSignals !== false;
     const disconnectOnStop = options.disconnectOnStop !== false;
 
-    console.log(
-        `Starting worker (concurrency=${config.concurrency}, poll=${config.pollIntervalMs}ms, lease=${config.leaseDurationMs}ms, timeout=${config.jobTimeoutMs}ms)...`
-    );
+    logger.info("worker_starting", "Starting worker", {
+        concurrency: config.concurrency,
+        pollIntervalMs: config.pollIntervalMs,
+        leaseDurationMs: config.leaseDurationMs,
+        jobTimeoutMs: config.jobTimeoutMs,
+    });
 
     const workerName =
         options.workerName || `worker-${Date.now()}-${process.pid}`;
     const worker = await workersRepository.createWorker(workerName);
 
-    console.log(`${worker.workerName} registered...`);
+    logger.info("worker_registered", "Worker registered", {
+        workerId: worker.id,
+        workerName: worker.workerName,
+    });
 
     const shutdownController = new AbortController();
     let isShuttingDown = false;
@@ -132,7 +142,10 @@ const startWorker = async (options = {}) => {
         if (isShuttingDown) {
             return;
         }
-        console.log(`Received ${signal}. Worker shutting down...`);
+        logger.info("worker_shutdown", `Received ${signal}. Worker shutting down`, {
+            workerId: worker.id,
+            signal,
+        });
         isShuttingDown = true;
         shutdownController.abort();
     };
@@ -172,12 +185,17 @@ const startWorker = async (options = {}) => {
             const { requeuedCount, dlqCount } =
                 await jobsRepository.reclaimExpiredJobs();
             if (requeuedCount > 0 || dlqCount > 0) {
-                console.log(
-                    `Reclaimed expired jobs — requeued: ${requeuedCount}, dlq: ${dlqCount}`
-                );
+                logger.warn("lease_reclaimed", "Reclaimed expired job leases", {
+                    workerId: worker.id,
+                    reclaimedCount: requeuedCount,
+                    dlqArchivedCount: dlqCount,
+                });
             }
         } catch (error) {
-            console.error("Expired lease reaper failed:", error.message);
+            logger.error("reaper_failed", "Expired lease reaper failed", {
+                workerId: worker.id,
+                error: error.message,
+            });
         } finally {
             isReaping = false;
         }
@@ -185,7 +203,10 @@ const startWorker = async (options = {}) => {
 
     const heartbeatInterval = setInterval(() => {
         workersRepository.updateHeartbeat(worker.id).catch((error) => {
-            console.error("Worker heartbeat failed:", error.message);
+            logger.error("worker_heartbeat_failed", "Worker heartbeat failed", {
+                workerId: worker.id,
+                error: error.message,
+            });
         });
     }, config.heartbeatIntervalMs);
 
@@ -194,6 +215,22 @@ const startWorker = async (options = {}) => {
     }, config.reaperIntervalMs);
 
     const processSingleJob = async (processingJob) => {
+        const readyAt = processingJob.nextRunAt || processingJob.createdAt;
+        const queueWaitMs = readyAt
+            ? Math.max(0, Date.now() - new Date(readyAt).getTime())
+            : 0;
+        telemetry.recordQueueWait(queueWaitMs);
+
+        logger.info("job_claimed", "Claimed job for processing", {
+            jobId: processingJob.id,
+            jobName: processingJob.jobName,
+            workerId: worker.id,
+            attempt: processingJob.attempts,
+            totalAttempts: processingJob.totalAttempts,
+            leaseVersion: processingJob.leaseVersion,
+            queueWaitMs,
+        });
+
         let leaseLost = false;
         const leaseRenewalInterval = setInterval(() => {
             jobsRepository
@@ -206,19 +243,31 @@ const startWorker = async (options = {}) => {
                 .then((renewed) => {
                     if (!renewed) {
                         leaseLost = true;
-                        console.warn(
-                            `Lost lease while processing job ${processingJob.id}`
-                        );
+                        logger.warn("lease_lost", "Lost lease while processing job", {
+                            jobId: processingJob.id,
+                            workerId: worker.id,
+                            leaseVersion: processingJob.leaseVersion,
+                        });
                     }
                 })
                 .catch((error) => {
-                    console.error(
-                        "Failed to renew job lease:",
-                        error.message
-                    );
+                    logger.error("lease_renewal_failed", "Failed to renew job lease", {
+                        jobId: processingJob.id,
+                        workerId: worker.id,
+                        error: error.message,
+                    });
                 });
         }, config.leaseRenewalIntervalMs);
 
+        const timeoutMs = resolveJobTimeoutMs(processingJob, config.jobTimeoutMs);
+        logger.info("job_started", "Started job execution", {
+            jobId: processingJob.id,
+            jobName: processingJob.jobName,
+            workerId: worker.id,
+            timeoutMs,
+        });
+
+        const execStartMs = Date.now();
         let processingError = null;
         try {
             await executeWithTimeout(
@@ -231,12 +280,18 @@ const startWorker = async (options = {}) => {
         } finally {
             clearInterval(leaseRenewalInterval);
         }
+        const durationMs = Math.max(0, Date.now() - execStartMs);
+        telemetry.recordExecutionDuration(durationMs);
 
         if (processingError) {
-            console.error(
-                "Job processing failed:",
-                processingError.message
-            );
+            logger.error("job_failed", "Job execution failed", {
+                jobId: processingJob.id,
+                jobName: processingJob.jobName,
+                workerId: worker.id,
+                attempt: processingJob.attempts,
+                error: processingError.message,
+                durationMs,
+            });
 
             try {
                 const failResult = await jobsRepository.failJob(
@@ -247,30 +302,44 @@ const startWorker = async (options = {}) => {
                 );
 
                 if (failResult.outcome === "RETRY_SCHEDULED") {
-                    console.log(
-                        `Job scheduled for retry in ${failResult.delayMs}ms.`
-                    );
+                    logger.warn("job_retried", "Job scheduled for retry", {
+                        jobId: processingJob.id,
+                        workerId: worker.id,
+                        nextRunAt: failResult.job?.nextRunAt,
+                        delayMs: failResult.delayMs,
+                    });
                 } else if (failResult.outcome === "MOVED_TO_DLQ") {
-                    console.log("Job archived to DLQ.");
+                    logger.error("job_moved_to_dlq", "Job moved to DLQ after exhausting retries", {
+                        jobId: processingJob.id,
+                        workerId: worker.id,
+                        totalAttempts:
+                            failResult.job?.totalAttempts ??
+                            processingJob.totalAttempts,
+                        reason: processingError.message,
+                    });
                 } else {
-                    console.warn(
-                        "Skipped failure update because lease was lost."
-                    );
+                    logger.warn("failure_fenced", "Skipped failure update because lease was lost", {
+                        jobId: processingJob.id,
+                        workerId: worker.id,
+                        leaseVersion: processingJob.leaseVersion,
+                    });
                 }
             } catch (persistenceError) {
-                console.error(
-                    "Failed to save job failure state:",
-                    persistenceError.message
-                );
+                logger.error("failure_persistence_error", "Failed to save job failure state", {
+                    jobId: processingJob.id,
+                    workerId: worker.id,
+                    error: persistenceError.message,
+                });
             }
 
             return;
         }
 
         if (leaseLost) {
-            console.warn(
-                `Skipping completion for job ${processingJob.id} after lease loss.`
-            );
+            logger.warn("completion_skipped_lease_lost", "Skipping completion after lease loss", {
+                jobId: processingJob.id,
+                workerId: worker.id,
+            });
             return;
         }
 
@@ -282,17 +351,25 @@ const startWorker = async (options = {}) => {
             );
 
             if (completed) {
-                console.log("Job completed.");
+                logger.info("job_completed", "Job completed successfully", {
+                    jobId: processingJob.id,
+                    jobName: processingJob.jobName,
+                    workerId: worker.id,
+                    durationMs,
+                });
             } else {
-                console.warn(
-                    `Completion fenced out for job ${processingJob.id} (stale lease).`
-                );
+                logger.warn("completion_fenced", "Completion fenced out due to stale lease", {
+                    jobId: processingJob.id,
+                    workerId: worker.id,
+                    leaseVersion: processingJob.leaseVersion,
+                });
             }
         } catch (error) {
-            console.error(
-                "Job processed, but completion status update failed:",
-                error.message
-            );
+            logger.error("completion_update_failed", "Job processed, but completion status update failed", {
+                jobId: processingJob.id,
+                workerId: worker.id,
+                error: error.message,
+            });
         }
     };
 
@@ -306,7 +383,10 @@ const startWorker = async (options = {}) => {
                     config.leaseDurationMs
                 );
             } catch (error) {
-                console.error("Failed to claim a job:", error.message);
+                logger.error("claim_error", "Failed to claim next job", {
+                    workerId: worker.id,
+                    error: error.message,
+                });
                 await sleep(config.pollIntervalMs, shutdownController.signal);
                 continue;
             }
@@ -329,7 +409,9 @@ const startWorker = async (options = {}) => {
         );
         await Promise.allSettled(slotPromises);
     } finally {
-        console.log("Cleaning up worker...");
+        logger.info("worker_cleanup", "Cleaning up worker", {
+            workerId: worker.id,
+        });
 
         clearInterval(heartbeatInterval);
         clearInterval(reaperInterval);
@@ -348,21 +430,31 @@ const startWorker = async (options = {}) => {
 
         try {
             await workersRepository.markInactive(worker.id);
-            console.log("Worker marked as inactive.");
+            logger.info("worker_inactive", "Worker marked as inactive", {
+                workerId: worker.id,
+            });
         } catch (error) {
-            console.error("Failed to mark worker inactive:", error.message);
+            logger.error("worker_inactive_failed", "Failed to mark worker inactive", {
+                workerId: worker.id,
+                error: error.message,
+            });
         }
 
         if (disconnectOnStop) {
             try {
                 await prisma.$disconnect();
             } catch (error) {
-                console.error("Failed to disconnect Prisma:", error.message);
+                logger.error("prisma_disconnect_error", "Failed to disconnect Prisma", {
+                    workerId: worker.id,
+                    error: error.message,
+                });
             }
         }
     }
 
-    console.log("Worker stopped.");
+    logger.info("worker_stopped", "Worker stopped", {
+        workerId: worker.id,
+    });
 };
 
 module.exports = {

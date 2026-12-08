@@ -44,6 +44,8 @@ function createInMemoryPrisma() {
                     priority: data.priority ?? 0,
                     attempts: data.attempts ?? 0,
                     maxAttempts: data.maxAttempts ?? 3,
+                    totalAttempts: data.totalAttempts ?? 0,
+                    nextRunAt: data.nextRunAt ?? new Date(),
                     createdById: data.createdById ?? null,
                     createdAt: new Date(),
                     updatedAt: new Date(),
@@ -79,8 +81,19 @@ function createInMemoryPrisma() {
                 }
                 return { count: matches.length };
             },
-            async count() {
-                return state.jobs.length;
+            async count({ where } = {}) {
+                if (!where) return state.jobs.length;
+                return state.jobs.filter((j) => {
+                    if (where.status !== undefined && j.status !== where.status) return false;
+                    if (where.totalAttempts?.gt !== undefined && !(j.totalAttempts > where.totalAttempts.gt)) return false;
+                    if (where.nextRunAt?.lte && !(new Date(j.nextRunAt) <= where.nextRunAt.lte)) return false;
+                    if (where.nextRunAt?.gt && !(new Date(j.nextRunAt) > where.nextRunAt.gt)) return false;
+                    return true;
+                }).length;
+            },
+            async aggregate() {
+                const sum = state.jobs.reduce((acc, j) => acc + (j.totalAttempts || 0), 0);
+                return { _sum: { totalAttempts: sum } };
             },
             async groupBy() {
                 const counts = new Map();
@@ -111,8 +124,11 @@ function createInMemoryPrisma() {
                 const [removed] = state.dlq.splice(idx, 1);
                 return removed;
             },
-            async count() {
-                return state.dlq.length;
+            async count({ where } = {}) {
+                if (!where) return state.dlq.length;
+                return state.dlq.filter((d) =>
+                    where.replayedAt === null ? d.replayedAt === null : true
+                ).length;
             },
         },
         worker: {
@@ -121,6 +137,16 @@ function createInMemoryPrisma() {
             },
             async findUnique({ where }) {
                 return state.workers.find((w) => w.id === where.id) || null;
+            },
+            async count({ where } = {}) {
+                if (!where) return state.workers.length;
+                return state.workers.filter((w) => {
+                    if (where.status !== undefined && w.status !== where.status) return false;
+                    const hb = new Date(w.lastHeartBeat);
+                    if (where.lastHeartBeat?.gte && !(hb >= where.lastHeartBeat.gte)) return false;
+                    if (where.lastHeartBeat?.lt && !(hb < where.lastHeartBeat.lt)) return false;
+                    return true;
+                }).length;
             },
             async groupBy() {
                 const counts = new Map();
@@ -500,22 +526,24 @@ test("Metrics endpoint reflects Archive DLQ counts without double-counting", asy
 
     const res = await request("GET", "/api/metrics", { token: adminToken });
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.data, {
-        jobs: {
-            total: 3,
-            pending: 1,
-            processing: 0,
-            completed: 1,
-            failed: 1,
-        },
-        workers: {
-            active: 1,
-            inactive: 0,
-        },
-        dlq: {
-            total: 1,
-        },
+    assert.deepEqual(res.body.data.jobs, {
+        total: 3,
+        pending: 1,
+        processing: 0,
+        completed: 1,
+        failed: 1,
     });
+    assert.deepEqual(res.body.data.workers, {
+        active: 1,
+        inactive: 0,
+    });
+    assert.deepEqual(res.body.data.dlq, {
+        total: 1,
+    });
+    assert.equal(res.body.data.pendingJobs, 1);
+    assert.equal(res.body.data.activeDlqCount, 1);
+    assert.equal(res.body.data.activeWorkers, 1);
+    assert.equal(res.body.data.staleWorkers, 0);
 });
 
 test("DLQ uses PATCH /:id/replay, preserves archive with replayedAt, and rejects duplicate replay with 409", async () => {

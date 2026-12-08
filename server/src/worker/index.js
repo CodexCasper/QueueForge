@@ -2,13 +2,19 @@ require("dotenv").config();
 
 const prisma = require("../config/prisma");
 const { startWorker } = require("./worker");
+const { createLogger } = require("../utils/logger");
+
+const logger = createLogger("worker");
 
 startWorker()
     .then(() => {
         process.exit(0);
     })
     .catch(async (error) => {
-        console.error("Worker process exited with fatal error:", error);
+        logger.error("worker_fatal_error", "Worker process exited with fatal error", {
+            error: error.message,
+            stack: error.stack,
+        });
         try {
             await prisma.$disconnect();
         } catch {

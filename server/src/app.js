@@ -12,6 +12,10 @@ const userRoutes = require("./modules/users/user.routes");
 
 
 const errorHandler = require("./middleware/error.middleware");
+const requestIdMiddleware = require("./middleware/requestId.middleware");
+const authenticate = require("./middleware/auth.middleware");
+const authorize = require("./middleware/role.middleware");
+const { getPrometheusMetrics } = require("./modules/metrics/metrics.controller");
 const { createAuthLimiter, createApiLimiter } = require("./middleware/rateLimit.middleware");
 const { getCorsOptions } = require("./config/cors");
 const prisma = require("./config/prisma");
@@ -30,6 +34,21 @@ app.use(helmet());
 app.use(cors(getCorsOptions()));
 app.use(express.json());
 app.use(cookieParser());
+app.use(requestIdMiddleware);
+
+const metricsAccess = (req, res, next) => {
+    if (process.env.METRICS_PUBLIC === "true") {
+        return next();
+    }
+    return authenticate(req, res, (err) => {
+        if (err) {
+            return next(err);
+        }
+        return authorize("ADMIN")(req, res, next);
+    });
+};
+
+app.get("/metrics", metricsAccess, getPrometheusMetrics);
 
 app.get("/", (req, res) => {
     res.status(200).json({
