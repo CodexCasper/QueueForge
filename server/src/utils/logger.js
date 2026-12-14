@@ -20,12 +20,18 @@ const getConfiguredLevel = () => {
     return isRunningUnderTest() ? "silent" : "info";
 };
 
+const FORBIDDEN_META_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 const serializeMeta = (meta) => {
     if (!meta || typeof meta !== "object") {
         return {};
     }
-    const clean = {};
-    for (const [key, value] of Object.entries(meta)) {
+    const clean = Object.create(null);
+    for (const key of Object.getOwnPropertyNames(meta)) {
+        if (FORBIDDEN_META_KEYS.has(key)) {
+            continue;
+        }
+        const value = meta[key];
         if (value instanceof Error) {
             clean[key] = value.message;
         } else if (value instanceof Date) {

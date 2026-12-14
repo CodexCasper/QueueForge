@@ -12,7 +12,7 @@ on:
 
 jobs:
   test:
-    name: Backend Tests
+    name: Backend Tests & Security Audit
     runs-on: ubuntu-latest
 
     services:
@@ -54,6 +54,10 @@ jobs:
         working-directory: server
         run: npm ci
 
+      - name: Audit production dependencies
+        working-directory: server
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Generate Prisma Client
         working-directory: server
         run: ./node_modules/.bin/prisma generate
@@ -66,6 +70,33 @@ jobs:
         working-directory: server
         run: npm test
 
+  frontend:
+    name: Frontend Build & Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Audit frontend production dependencies
+        working-directory: client
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Build frontend bundle
+        working-directory: client
+        run: npm run build
+
   docker:
     name: Docker Compose & Image Builds
     runs-on: ubuntu-latest
@@ -75,6 +106,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci_postgres_password_placeholder
+          JWT_SECRET: ci_test_access_secret_minimum_32_chars
+          JWT_REFRESH_SECRET: ci_test_refresh_secret_minimum_32_chars
         run: docker compose config --quiet
 
       - name: Set up Docker Buildx

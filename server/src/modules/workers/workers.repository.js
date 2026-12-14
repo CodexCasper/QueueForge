@@ -16,18 +16,48 @@ const createWorker = async (workerName) => {
 };
 
 /**
- * Updates the worker's last heartbeat timestamp.
+ * Updates the worker's last heartbeat timestamp using PostgreSQL's authoritative NOW().
  *
  * @param {string} workerId - ID of the worker.
  * @returns {Promise<Object>} Updated worker record.
  */
 const updateHeartbeat = async (workerId) => {
+    if (typeof prisma.$queryRaw === "function") {
+        const rows = await prisma.$queryRaw`
+            UPDATE "worker"
+            SET "lastHeartBeat" = (NOW() AT TIME ZONE 'UTC'), "updatedAt" = (NOW() AT TIME ZONE 'UTC')
+            WHERE id = ${workerId}
+            RETURNING *
+        `;
+        if (!rows[0]) {
+            throw Object.assign(new Error("Worker not found"), {
+                name: "PrismaClientKnownRequestError",
+                code: "P2025",
+            });
+        }
+        return rows[0];
+    }
+
     return prisma.worker.update({
         where: { id: workerId },
         data: {
             lastHeartBeat: new Date(),
         },
     });
+};
+
+/**
+ * Returns PostgreSQL's current timestamp so health/staleness checks share the DB clock.
+ * @returns {Promise<Date>}
+ */
+const getDbNow = async () => {
+    if (typeof prisma.$queryRaw === "function") {
+        const rows = await prisma.$queryRaw`SELECT (NOW() AT TIME ZONE 'UTC') AS db_now`;
+        if (rows?.[0]?.db_now) {
+            return new Date(rows[0].db_now);
+        }
+    }
+    return new Date();
 };
 
 /**
@@ -50,11 +80,12 @@ const markInactive = async (workerId) => {
  *
  * @returns {Promise<Array<Object>>} Worker records.
  */
-const findAllWorkers = async () => {
+const findAllWorkers = async ({ limit = 100 } = {}) => {
     return prisma.worker.findMany({
         orderBy: {
             createdAt: "desc",
         },
+        take: limit,
     });
 };
 
@@ -76,4 +107,5 @@ module.exports = {
     markInactive,
     findAllWorkerById,
     findAllWorkers,
+    getDbNow,
 };

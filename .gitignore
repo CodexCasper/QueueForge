@@ -4,17 +4,31 @@
 !.env.example
 !.env.docker.example
 
-# Dependencies
+# Dependencies & Build/Test output
 node_modules/
-
-# Build output
 dist/
 build/
+.vite/
+coverage/
 
-# Logs
+# AI IDE & agent tooling
+.agent/
+.agents/
+.claude/
+.cursor/
+.gemini/
+.vscode/
+.windsurf/
+skills-lock.json
+
+# Logs, archives, exports, media & planning docs
 *.log
+*.zip
+*.mp4
+*.docx
 
-# OS/editor files
+# OS & local IDE workspace files
 .DS_Store
 Thumbs.db
-.vscode/
+.postman/
+/*.html

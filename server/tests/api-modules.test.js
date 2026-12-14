@@ -278,13 +278,19 @@ mockPrisma.$queryRaw = async (strings, ...values) => {
         }
         return job ? [job] : [];
     }
-    if (sql.includes('UPDATE "DeadLetterJob"') && sql.includes('"replayedAt" = NOW()')) {
+    if (sql.includes('UPDATE "DeadLetterJob"') && sql.includes('"replayedAt" =')) {
         const id = values[0];
         const dlq = mockPrisma._state.dlq.find((d) => d.id === id);
         if (dlq) {
             dlq.replayedAt = new Date();
         }
         return dlq ? [dlq] : [];
+    }
+    if (sql.includes("AVG(EXTRACT(EPOCH")) {
+        return [{ avg_ms: 0, cnt: 0 }];
+    }
+    if (sql.includes("AS db_now")) {
+        return [{ db_now: new Date() }];
     }
     throw new Error(`Unexpected $queryRaw in api-modules.test.js: ${sql}`);
 };
@@ -399,6 +405,7 @@ test("Jobs API validates input, prevents raw field injection, and retries FAILED
             status: "FAILED",
             attempts: 3,
             maxAttempts: 3,
+            createdById: "user-1",
         },
     });
     const retried = await request("PATCH", `/api/jobs/${failedJob.id}/retry`, { token });

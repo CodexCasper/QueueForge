@@ -34,7 +34,7 @@ if (process.env.TRUST_PROXY) {
 //Middlewares
 app.use(helmet());
 app.use(cors(getCorsOptions()));
-app.use(express.json());
+app.use(express.json({ limit: "64kb" }));
 app.use(cookieParser());
 app.use(requestIdMiddleware);
 
@@ -81,18 +81,44 @@ const openApiCandidates = [
     path.resolve(__dirname, "../docs/openapi.yaml"),
 ];
 
-app.get(["/openapi.yaml", "/api/docs/openapi.yaml"], (req, res, next) => {
-    const specPath = openApiCandidates.find((candidate) =>
-        fs.existsSync(candidate)
-    );
-    if (!specPath) {
-        return next(new ApiError(404, "OpenAPI specification not found"));
+let cachedOpenApiSpec = null;
+
+const getOpenApiSpec = async () => {
+    if (cachedOpenApiSpec !== null) {
+        return cachedOpenApiSpec;
     }
-    res.setHeader("Content-Type", "text/yaml; charset=utf-8");
-    return res.status(200).send(fs.readFileSync(specPath, "utf8"));
+    for (const candidate of openApiCandidates) {
+        try {
+            cachedOpenApiSpec = await fs.promises.readFile(candidate, "utf8");
+            return cachedOpenApiSpec;
+        } catch (err) {
+            if (err && err.code !== "ENOENT") {
+                throw err;
+            }
+        }
+    }
+    return null;
+};
+
+app.get(["/openapi.yaml", "/api/docs/openapi.yaml"], async (req, res, next) => {
+    try {
+        const spec = await getOpenApiSpec();
+        if (!spec) {
+            return next(new ApiError(404, "OpenAPI specification not found"));
+        }
+        res.setHeader("Content-Type", "text/yaml; charset=utf-8");
+        return res.status(200).send(spec);
+    } catch (err) {
+        return next(err);
+    }
 });
 
-app.use("/api", createApiLimiter());
+app.use(
+    "/api",
+    createApiLimiter({
+        skip: (req) => req.path === "/auth" || req.path.startsWith("/auth/"),
+    })
+);
 app.use("/api/auth", createAuthLimiter(), authRoutes);
 
 app.use("/api/jobs" , jobsRouter);

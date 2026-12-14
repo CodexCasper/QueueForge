@@ -1,5 +1,9 @@
 require("dotenv").config();
 
+const { validateServerEnv } = require("../config/env");
+
+validateServerEnv({ requireJwt: false, requireDb: true });
+
 const prisma = require("../config/prisma");
 const { startWorker } = require("./worker");
 const { createLogger } = require("../utils/logger");

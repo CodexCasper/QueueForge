@@ -48,11 +48,12 @@ const moveJobToDLQ = async (job, failureReason) => {
  *
  * @returns {Promise<Object[]>} DLQ records, newest failures first.
  */
-const findAll = async () => {
+const findAll = async ({ limit = 100 } = {}) => {
     return prisma.deadLetterJob.findMany({
         orderBy: {
             failedAt: "desc",
         },
+        take: limit,
     });
 };
 
@@ -117,18 +118,18 @@ const replayDLQJob = async (dlqId) => {
             SET
                 status = 'PENDING'::"JobStatus",
                 attempts = 0,
-                "nextRunAt" = NOW(),
+                "nextRunAt" = (NOW() AT TIME ZONE 'UTC'),
                 "workerId" = NULL,
                 "lockedAt" = NULL,
                 "leaseExpiresAt" = NULL,
-                "updatedAt" = NOW()
+                "updatedAt" = (NOW() AT TIME ZONE 'UTC')
             WHERE id = ${deadLetterJob.originalJobId}
             RETURNING *;
         `;
 
         const updatedDlqs = await tx.$queryRaw`
             UPDATE "DeadLetterJob"
-            SET "replayedAt" = NOW()
+            SET "replayedAt" = (NOW() AT TIME ZONE 'UTC')
             WHERE id = ${dlqId}
             RETURNING *;
         `;

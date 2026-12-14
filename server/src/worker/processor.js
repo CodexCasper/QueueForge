@@ -16,6 +16,14 @@ const logger = createLogger("worker");
  * @param {AbortSignal} [options.signal] - Optional abort signal for timeout cancellation.
  * @returns {Promise<void>}
  */
+const DEFAULT_DELAY_MS = 3000;
+const DEFAULT_MAX_JOB_DELAY_MS = 10000;
+
+const getMaxDelayMs = () => {
+    const parsed = Number.parseInt(process.env.MAX_JOB_DELAY_MS, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_JOB_DELAY_MS;
+};
+
 const processJob = async (job, { signal } = {}) => {
     logger.debug("job_processing", `Processing ${job.jobName}`, {
         jobId: job.id,
@@ -23,10 +31,11 @@ const processJob = async (job, { signal } = {}) => {
     });
 
     const payload = job.payload ?? {};
+    const maxDelayMs = getMaxDelayMs();
     const delayMs =
         Number.isInteger(payload.delayMs) && payload.delayMs >= 0
-            ? payload.delayMs
-            : 3000;
+            ? Math.min(maxDelayMs, payload.delayMs)
+            : Math.min(maxDelayMs, DEFAULT_DELAY_MS);
 
     await sleep(delayMs, signal);
 

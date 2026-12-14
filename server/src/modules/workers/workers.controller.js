@@ -1,9 +1,10 @@
 const workersService = require("./workers.service");
 const asyncHandler = require("../../utils/asyncHandler");
+const { parseLimitQuery } = require("../../utils/pagination");
 
 const getAllWorkers = asyncHandler(async(req, res) => {
-
-    const workers = await workersService.getAllWorkers();
+    const limit = parseLimitQuery(req.query?.limit);
+    const workers = await workersService.getAllWorkers({ limit });
 
     res.status(200).json({
         success: true,

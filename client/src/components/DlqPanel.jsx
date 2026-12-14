@@ -1,143 +1,99 @@
-import { useState } from "react";
-import { dlqApi } from "../api/client";
+import { useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { ChevronRight, Copy, RotateCcw, Trash2, Check } from 'lucide-react'
+import { LockedPanel } from './WorkersPanel'
+import JsonView from './ui/JsonView'
+import { Rel } from './ui/Badges'
+import { sid } from '../lib/format'
+import { api } from '../lib/api'
+import { useToast } from './ui/Toasts'
 
-export default function DlqPanel({ entries, error, isAdmin, onRefresh }) {
-  const [busyId, setBusyId] = useState(null);
-  const [actionError, setActionError] = useState("");
+export default function DlqPanel({ admin, dlq, loaded, onChanged }) {
+  const toast = useToast()
+  const [filter, setFilter] = useState('TRIAGE')
+  const [open, setOpen] = useState(() => new Set())
+  const [confirm, setConfirm] = useState(null)
+  if (!admin) return <LockedPanel title="Dead-Letter Queue" text="Jobs that exhaust every attempt are archived here for triage and replay by an admin. You can retry your own failed jobs from the Jobs page." />
 
-  if (!isAdmin) {
-    return (
-      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-6 text-sm text-amber-200">
-        Dead-Letter Queue inspection and replay require the{" "}
-        <span className="font-semibold">ADMIN</span> role.
-      </div>
-    );
+  const triage = dlq.filter((d) => !d.replayedAt), hist = dlq.filter((d) => d.replayedAt)
+  const rows = filter === 'TRIAGE' ? triage : filter === 'REPLAYED' ? hist : dlq
+  const toggle = (id) => setOpen((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+
+  async function replay(d) {
+    const r = await api.replayDlq(d.id)
+    if (r.ok) { toast(`Replayed ${d.jobName} to the queue. Attempts reset, lifetime count kept.`); onChanged() }
+    else toast(r.message || 'Replay failed', r.status === 409 ? 'warn' : 'err')
+  }
+  async function del(d) {
+    const r = await api.deleteDlq(d.id)
+    setConfirm(null)
+    if (r.ok) { toast(`Deleted archive record for ${d.jobName}`, 'info'); onChanged() } else toast(r.message || 'Delete failed', 'err')
+  }
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast('Payload JSON copied to clipboard', 'info') } catch { toast('Clipboard is blocked here. Select the text and copy it manually.', 'warn') }
   }
 
-  if (error) {
-    return (
-      <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-300">
-        {error}
-      </div>
-    );
-  }
-
-  const handleReplay = async (id) => {
-    setActionError("");
-    setBusyId(id);
-    try {
-      await dlqApi.replay(id);
-      await onRefresh();
-    } catch (err) {
-      setActionError(err.message || "Failed to replay DLQ job");
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleDelete = async (id) => {
-    setActionError("");
-    setBusyId(id);
-    try {
-      await dlqApi.remove(id);
-      await onRefresh();
-    } catch (err) {
-      setActionError(err.message || "Failed to delete DLQ record");
-    } finally {
-      setBusyId(null);
-    }
-  };
-
+  const tabs = [['TRIAGE', 'Needs triage', triage.length], ['REPLAYED', 'Replayed', hist.length], ['ALL', 'All', dlq.length]]
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-      <h2 className="text-base font-semibold text-white mb-4">
-        Dead-Letter Queue Archive ({entries.length})
-      </h2>
-
-      {actionError && (
-        <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-          {actionError}
+    <section aria-label="Dead-letter queue triage">
+      <div className="mb-3 flex flex-wrap items-baseline gap-3"><h2 className="m-0 font-display text-[15px] font-bold">DLQ Triage Workbench</h2><span className="text-xs text-dim">Immutable archive. Replay re-queues the original job.</span></div>
+      <div className="glass overflow-hidden rounded-2xl">
+        <div className="flex flex-wrap gap-1 border-b border-white/10 p-3" role="tablist">
+          {tabs.map(([k, l, n]) => (
+            <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className="relative flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition hover:text-white" style={{ color: filter === k ? '#fff' : '#93A0BA' }}>
+              {filter === k && <motion.span layoutId="dlq-tab" className="absolute inset-0 rounded-lg border border-line bg-[#17223a]" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
+              <span className="relative">{l}</span><span className={`relative font-mono text-[11px] ${filter === k ? 'text-run' : 'text-dim'}`}>{n}</span>
+            </button>
+          ))}
         </div>
-      )}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-800 text-slate-400">
-            <tr>
-              <th className="py-2 pr-3 font-medium">Job</th>
-              <th className="py-2 px-3 font-medium">Failure Reason</th>
-              <th className="py-2 px-3 font-medium">Attempts</th>
-              <th className="py-2 px-3 font-medium">Failed At</th>
-              <th className="py-2 px-3 font-medium">Replay State</th>
-              <th className="py-2 pl-3 font-medium text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/70">
-            {entries.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="py-8 text-center text-slate-500">
-                  Dead-Letter Queue is empty.
-                </td>
-              </tr>
-            ) : (
-              entries.map((item) => {
-                const alreadyReplayed = Boolean(item.replayedAt);
-                return (
-                  <tr key={item.id} className="hover:bg-slate-800/30">
-                    <td className="py-2.5 pr-3">
-                      <div className="font-medium text-slate-200">
-                        {item.jobName}
-                      </div>
-                      <div className="font-mono text-[11px] text-slate-500">
-                        orig: {item.originalJobId}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 max-w-[260px] text-rose-300">
-                      {item.failureReason}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-300">
-                      {item.attempts}/{item.maxAttempts}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-400">
-                      {new Date(item.failedAt).toLocaleString()}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      {alreadyReplayed ? (
-                        <span className="inline-block rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                          Replayed{" "}
-                          {new Date(item.replayedAt).toLocaleTimeString()}
-                        </span>
-                      ) : (
-                        <span className="inline-block rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
-                          Pending Replay
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pl-3 text-right space-x-2">
-                      <button
-                        type="button"
-                        disabled={alreadyReplayed || busyId === item.id}
-                        onClick={() => handleReplay(item.id)}
-                        className="rounded-md border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/30 disabled:opacity-40"
-                      >
-                        Replay
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === item.id}
-                        onClick={() => handleDelete(item.id)}
-                        className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25 disabled:opacity-40"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+        {!loaded && <div className="p-4"><div className="skel h-12" /></div>}
+        {loaded && rows.length === 0 && (
+          <div className="px-5 py-12 text-center text-mut">
+            <Check size={30} className="mx-auto text-ok" />
+            <h3 className="mb-1 mt-3 text-[15px] font-semibold text-slate-100">{filter === 'TRIAGE' ? 'No poison pills' : 'Nothing here yet'}</h3>
+            <p className="m-0 text-sm">{filter === 'TRIAGE' ? 'Every exhausted job has been replayed or cleared. Enqueue a Simulated Failure Test to see one arrive.' : 'Replayed entries appear here after you replay a job.'}</p>
+          </div>
+        )}
+        <AnimatePresence initial={false}>
+          {rows.map((d) => {
+            const isOpen = open.has(d.id), replayed = !!d.replayedAt
+            const errMsg = d.failureReason || d.errorMessage || 'Unknown failure'
+            return (
+              <motion.div key={d.id} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, height: 0 }}
+                className="border-b border-white/5 border-l-[3px] px-4 py-3.5 last:border-b-0" style={{ borderLeftColor: replayed ? '#10B981' : '#F43F5E' }}>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <b className="break-words text-[13.5px]">{d.jobName}</b>
+                  {replayed
+                    ? <span className="badge border-ok/30 bg-ok/10 text-ok">Replayed&nbsp;<Rel ts={d.replayedAt} /></span>
+                    : <span className="badge border-bad/30 bg-bad/10 text-bad"><i className="h-1.5 w-1.5 rounded-full bg-current" />Poison pill</span>}
+                  <span className="font-mono text-[11px] text-dim">job {sid(d.originalJobId)}</span>
+                  <span className="text-xs text-mut">failed <Rel ts={d.failedAt} /></span>
+                  <div className="ml-auto flex flex-wrap gap-1.5">
+                    <button className="btn btn-sm btn-ghost" aria-expanded={isOpen} onClick={() => toggle(d.id)}><ChevronRight size={14} className={`transition ${isOpen ? 'rotate-90' : ''}`} />Inspect</button>
+                    <button className="btn btn-sm btn-primary" disabled={replayed} onClick={() => replay(d)}><RotateCcw size={13} />Replay to Queue</button>
+                    {confirm === d.id
+                      ? <><button className="btn btn-sm btn-danger" onClick={() => del(d)}>Confirm delete</button><button className="btn btn-sm btn-ghost" onClick={() => setConfirm(null)}>Cancel</button></>
+                      : <button className="btn btn-sm btn-danger" onClick={() => setConfirm(d.id)}><Trash2 size={13} />Delete</button>}
+                  </div>
+                </div>
+                {!isOpen && <div className="mt-2 break-words font-mono text-xs text-rose-300">{errMsg.split('\n')[0]}</div>}
+                {isOpen && (
+                  <div className="mt-3 grid gap-3">
+                    <div className="whitespace-pre-wrap break-words rounded-xl border border-bad/40 bg-bad/10 p-3.5 font-mono text-[12.5px] leading-relaxed text-rose-200">
+                      <span className="mb-1.5 block font-sans text-[10.5px] font-semibold uppercase tracking-[.09em] text-rose-400">Failure reason</span>{errMsg}
+                    </div>
+                    <div>
+                      <div className="mb-2 flex items-center justify-between"><span className="label !mb-0">Archived payload</span><button className="btn btn-sm" onClick={() => copy(JSON.stringify(d.payload, null, 2))}><Copy size={13} />Copy JSON</button></div>
+                      <JsonView value={d.payload} />
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )
+          })}
+        </AnimatePresence>
       </div>
-    </div>
-  );
+    </section>
+  )
 }

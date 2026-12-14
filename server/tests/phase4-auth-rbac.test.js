@@ -416,14 +416,14 @@ test("4a. DEVELOPER owns jobs; ADMIN sees everything; cross-user access is 403",
     const jobB = createdB.body.data;
     createdJobIds.push(jobA.id, jobB.id);
 
-    const unowned = await createJobRow({ jobName: "phase4-unowned" });
+    const unowned = await createJobRow({ jobName: "phase4-unowned", status: "FAILED", attempts: 3 });
 
-    // Listing is scoped: own + unowned for DEVELOPER, everything for ADMIN.
+    // Listing is strictly scoped: own jobs only for DEVELOPER, everything for ADMIN.
     const listA = await request("GET", "/api/jobs", { token: devA.accessToken });
     assert.equal(listA.status, 200);
     const idsA = listA.body.data.map((j) => j.id);
     assert.ok(idsA.includes(jobA.id));
-    assert.ok(idsA.includes(unowned.id));
+    assert.ok(!idsA.includes(unowned.id));
     assert.ok(!idsA.includes(jobB.id));
 
     const listAdmin = await request("GET", "/api/jobs", { token: admin.accessToken });
@@ -432,14 +432,16 @@ test("4a. DEVELOPER owns jobs; ADMIN sees everything; cross-user access is 403",
     assert.ok(idsAdmin.includes(jobB.id));
     assert.ok(idsAdmin.includes(unowned.id));
 
-    // Get by id.
+    // Get by id: DEVELOPER gets 403 on other users' AND unowned (createdById: null) jobs.
     assert.equal((await request("GET", `/api/jobs/${jobA.id}`, { token: devA.accessToken })).status, 200);
     const forbiddenGet = await request("GET", `/api/jobs/${jobB.id}`, { token: devA.accessToken });
     assert.equal(forbiddenGet.status, 403);
     assert.equal(forbiddenGet.body.success, false);
     assert.equal((await request("GET", `/api/jobs/${jobA.id}`, { token: devB.accessToken })).status, 403);
     assert.equal((await request("GET", `/api/jobs/${jobA.id}`, { token: admin.accessToken })).status, 200);
-    assert.equal((await request("GET", `/api/jobs/${unowned.id}`, { token: devA.accessToken })).status, 200);
+    assert.equal((await request("GET", `/api/jobs/${unowned.id}`, { token: devA.accessToken })).status, 403);
+    assert.equal((await request("PATCH", `/api/jobs/${unowned.id}/retry`, { token: devA.accessToken })).status, 403);
+    assert.equal((await request("GET", `/api/jobs/${unowned.id}`, { token: admin.accessToken })).status, 200);
 
     // Retry: owner and admin may; another developer may not.
     await prisma.job.update({ where: { id: jobA.id }, data: { status: "FAILED", attempts: 3 } });

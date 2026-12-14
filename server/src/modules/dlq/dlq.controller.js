@@ -1,9 +1,10 @@
 const dlqService = require("./dlq.service");
 const asyncHandler = require("../../utils/asyncHandler");
+const { parseLimitQuery } = require("../../utils/pagination");
 
 const getAllFailedJobs = asyncHandler(async (req, res) => {
-
-    const jobs = await dlqService.getAllFailedJobs();
+    const limit = parseLimitQuery(req.query?.limit);
+    const jobs = await dlqService.getAllFailedJobs({ limit });
 
     res.status(200).json({
         success: true,

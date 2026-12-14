@@ -33,12 +33,13 @@ const create = async (jobData) => {
  * @param {Object} [where={}] - Optional Prisma `where` filter (used for ownership scoping).
  * @returns {Promise<Object[]>} Matching jobs
  */
-const findAll = async (where = {}) => {
+const findAll = async (where = {}, { limit = 100 } = {}) => {
     return prisma.job.findMany({
         where,
         orderBy: {
             createdAt: "desc",
         },
+        take: limit,
     });
 };
 
@@ -89,7 +90,7 @@ const claimNextJob = async (
             SELECT id
             FROM "Job"
             WHERE status = 'PENDING'::"JobStatus"
-              AND "nextRunAt" <= NOW()
+              AND "nextRunAt" <= (NOW() AT TIME ZONE 'UTC')
             ORDER BY priority DESC, "createdAt" ASC
             LIMIT 1
             FOR UPDATE SKIP LOCKED
@@ -98,12 +99,12 @@ const claimNextJob = async (
         SET
             status = 'PROCESSING'::"JobStatus",
             "workerId" = ${workerId},
-            "lockedAt" = NOW(),
-            "leaseExpiresAt" = NOW() + (${Number(leaseDurationMs)} * INTERVAL '1 millisecond'),
+            "lockedAt" = (NOW() AT TIME ZONE 'UTC'),
+            "leaseExpiresAt" = (NOW() AT TIME ZONE 'UTC') + (${Number(leaseDurationMs)} * INTERVAL '1 millisecond'),
             "leaseVersion" = j."leaseVersion" + 1,
             attempts = j.attempts + 1,
             "totalAttempts" = j."totalAttempts" + 1,
-            "updatedAt" = NOW()
+            "updatedAt" = (NOW() AT TIME ZONE 'UTC')
         FROM next_job
         WHERE j.id = next_job.id
         RETURNING j.*;
@@ -130,8 +131,8 @@ const renewJobLease = async (
     const updatedCount = await prisma.$executeRaw`
         UPDATE "Job"
         SET
-            "leaseExpiresAt" = NOW() + (${Number(leaseDurationMs)} * INTERVAL '1 millisecond'),
-            "updatedAt" = NOW()
+            "leaseExpiresAt" = (NOW() AT TIME ZONE 'UTC') + (${Number(leaseDurationMs)} * INTERVAL '1 millisecond'),
+            "updatedAt" = (NOW() AT TIME ZONE 'UTC')
         WHERE id = ${jobId}
           AND status = 'PROCESSING'::"JobStatus"
           AND "workerId" = ${workerId}
@@ -206,12 +207,12 @@ const failJob = async (jobId, workerId, leaseVersion, errorMessage) => {
                 UPDATE "Job"
                 SET
                     status = 'PENDING'::"JobStatus",
-                    "nextRunAt" = NOW() + (${delayMs} * INTERVAL '1 millisecond'),
+                    "nextRunAt" = (NOW() AT TIME ZONE 'UTC') + (${delayMs} * INTERVAL '1 millisecond'),
                     "workerId" = NULL,
                     "lockedAt" = NULL,
                     "leaseExpiresAt" = NULL,
                     "lastError" = ${errorMessage},
-                    "updatedAt" = NOW()
+                    "updatedAt" = (NOW() AT TIME ZONE 'UTC')
                 WHERE id = ${jobId}
                   AND status = 'PROCESSING'::"JobStatus"
                   AND "workerId" = ${workerId}
@@ -271,7 +272,7 @@ const reclaimExpiredJobs = async () => {
             SELECT *
             FROM "Job"
             WHERE status = 'PROCESSING'::"JobStatus"
-              AND "leaseExpiresAt" < NOW()
+              AND "leaseExpiresAt" < (NOW() AT TIME ZONE 'UTC')
             FOR UPDATE SKIP LOCKED
         `;
 
@@ -287,13 +288,13 @@ const reclaimExpiredJobs = async () => {
                     UPDATE "Job"
                     SET
                         status = 'PENDING'::"JobStatus",
-                        "nextRunAt" = NOW(),
+                        "nextRunAt" = (NOW() AT TIME ZONE 'UTC'),
                         "workerId" = NULL,
                         "lockedAt" = NULL,
                         "leaseExpiresAt" = NULL,
                         "leaseVersion" = "leaseVersion" + 1,
                         "lastError" = ${LEASE_EXPIRED_ERROR},
-                        "updatedAt" = NOW()
+                        "updatedAt" = (NOW() AT TIME ZONE 'UTC')
                     WHERE id = ${job.id}
                 `;
                 requeuedCount += 1;
@@ -338,6 +339,14 @@ const reclaimExpiredJobs = async () => {
 
 const retryFailedJob = async (id) => {
     return prisma.$transaction(async (tx) => {
+        let dbNow = new Date();
+        if (typeof tx.$queryRaw === "function") {
+            const rows = await tx.$queryRaw`SELECT (NOW() AT TIME ZONE 'UTC') AS db_now`;
+            if (rows?.[0]?.db_now) {
+                dbNow = new Date(rows[0].db_now);
+            }
+        }
+
         const updated = await tx.job.updateMany({
             where: {
                 id,
@@ -346,7 +355,7 @@ const retryFailedJob = async (id) => {
             data: {
                 status: "PENDING",
                 attempts: 0,
-                nextRunAt: new Date(),
+                nextRunAt: dbNow,
                 workerId: null,
                 lockedAt: null,
                 leaseExpiresAt: null,

@@ -10,8 +10,18 @@ const getStaleThresholdMs = () => {
         : DEFAULT_STALE_THRESHOLD_MS;
 };
 
+const getDbNow = async () => {
+    if (typeof prisma.$queryRaw === "function") {
+        const rows = await prisma.$queryRaw`SELECT (NOW() AT TIME ZONE 'UTC') AS db_now`;
+        if (rows?.[0]?.db_now) {
+            return new Date(rows[0].db_now);
+        }
+    }
+    return new Date();
+};
+
 const getMetrics = async () => {
-    const now = new Date();
+    const now = await getDbNow();
     const staleCutoff = new Date(now.getTime() - getStaleThresholdMs());
 
     const [
@@ -107,6 +117,36 @@ const getMetrics = async () => {
     const totalWorkers = workerCounts.active + workerCounts.inactive;
     const telemetryData = getTelemetry();
 
+    let avgExecutionDurationMs = telemetryData.avgExecutionDurationMs;
+    let avgQueueWaitMs = telemetryData.avgQueueWaitMs;
+
+    if (typeof prisma.$queryRaw === "function") {
+        const [execRows, waitRows] = await Promise.all([
+            prisma.$queryRaw`
+                SELECT
+                    COALESCE(AVG(EXTRACT(EPOCH FROM ("updatedAt" - "lockedAt")) * 1000), 0)::float AS avg_ms,
+                    COUNT(*)::int AS cnt
+                FROM "Job"
+                WHERE status = 'COMPLETED'::"JobStatus"
+                  AND "lockedAt" IS NOT NULL
+            `,
+            prisma.$queryRaw`
+                SELECT
+                    COALESCE(AVG(EXTRACT(EPOCH FROM ("lockedAt" - "createdAt")) * 1000), 0)::float AS avg_ms,
+                    COUNT(*)::int AS cnt
+                FROM "Job"
+                WHERE "lockedAt" IS NOT NULL
+            `,
+        ]);
+
+        if ((execRows?.[0]?.cnt || 0) > 0) {
+            avgExecutionDurationMs = Math.round(execRows[0].avg_ms * 100) / 100;
+        }
+        if ((waitRows?.[0]?.cnt || 0) > 0) {
+            avgQueueWaitMs = Math.round(waitRows[0].avg_ms * 100) / 100;
+        }
+    }
+
     return {
         jobs: {
             total: totalJobs,
@@ -131,8 +171,8 @@ const getMetrics = async () => {
         staleWorkers,
         inactiveWorkers: workerCounts.inactive,
         totalWorkers,
-        avgExecutionDurationMs: telemetryData.avgExecutionDurationMs,
-        avgQueueWaitMs: telemetryData.avgQueueWaitMs,
+        avgExecutionDurationMs,
+        avgQueueWaitMs,
     };
 };
 

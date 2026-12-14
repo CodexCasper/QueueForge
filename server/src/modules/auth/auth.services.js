@@ -12,6 +12,21 @@ const {
 } = require("../../config/jwt");
 
 const MAX_USER_AGENT_LENGTH = 255;
+const SESSION_PRUNE_INTERVAL_MS = 60 * 1000;
+let lastSessionPruneAt = 0;
+
+const maybePruneExpiredSessions = async () => {
+    const now = Date.now();
+    if (now - lastSessionPruneAt < SESSION_PRUNE_INTERVAL_MS) {
+        return;
+    }
+    lastSessionPruneAt = now;
+    try {
+        await authRepository.pruneExpiredSessions();
+    } catch {
+        // Non-critical housekeeping should never block authentication flows.
+    }
+};
 
 const toPublicUser = (user) => ({
     id: user.id,
@@ -70,6 +85,7 @@ const register = async ({ name, email, password }, meta = {}) => {
 
     const { accessToken, refreshToken, sessionData } = await issueSession(user, meta);
     await authRepository.createSession(sessionData);
+    await maybePruneExpiredSessions();
 
     return {
         user: toPublicUser(user),
@@ -93,6 +109,7 @@ const login = async ({ email, password }, meta = {}) => {
 
     const { accessToken, refreshToken, sessionData } = await issueSession(user, meta);
     await authRepository.createSession(sessionData);
+    await maybePruneExpiredSessions();
 
     return {
         user: toPublicUser(user),
@@ -148,6 +165,8 @@ const refreshAccessToken = async (refreshToken, meta = {}) => {
         await authRepository.revokeSessionFamily(session.familyId);
         throw new ApiError(401, "Refresh token reuse detected. Please log in again.");
     }
+
+    await maybePruneExpiredSessions();
 
     return {
         accessToken,

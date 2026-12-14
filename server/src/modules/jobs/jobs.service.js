@@ -7,15 +7,14 @@ const isAdmin = (user) => user?.role === "ADMIN";
 /**
  * Ownership rule:
  * - ADMIN may access any job.
- * - DEVELOPER may access jobs they created, plus legacy/unowned jobs (createdById null).
- * - A DEVELOPER touching another user's job gets 403.
+ * - DEVELOPER may ONLY access jobs where job.createdById === user.id (unowned/null jobs are forbidden).
  */
 const assertCanAccess = (job, user) => {
     if (isAdmin(user)) {
         return;
     }
 
-    if (job.createdById && job.createdById !== user.id) {
+    if (!job.createdById || job.createdById !== user.id) {
         throw new ApiError(403, "You are not allowed to access this job");
     }
 };
@@ -31,14 +30,14 @@ const createJob = async (jobData, user) => {
     });
 };
 
-const getAllJobs = async (user) => {
+const getAllJobs = async (user, { limit } = {}) => {
     if (isAdmin(user)) {
-        return jobsRepository.findAll();
+        return jobsRepository.findAll({}, { limit });
     }
 
     return jobsRepository.findAll({
-        OR: [{ createdById: user.id }, { createdById: null }],
-    });
+        createdById: user.id,
+    }, { limit });
 };
 
 const getJobById = async (id, user) => {

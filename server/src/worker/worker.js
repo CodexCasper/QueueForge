@@ -18,6 +18,8 @@ const DEFAULT_LEASE_DURATION_MS = 30000;
 const DEFAULT_LEASE_RENEWAL_INTERVAL_MS = 5000;
 const DEFAULT_REAPER_INTERVAL_MS = 10000;
 const DEFAULT_JOB_EXECUTION_TIMEOUT_MS = 30000;
+const MIN_JOB_TIMEOUT_MS = 100;
+const DEFAULT_MAX_JOB_TIMEOUT_MS = 60000;
 
 const parsePositiveInt = (value, fallback) => {
     const parsed = Number.parseInt(value, 10);
@@ -61,9 +63,13 @@ const getWorkerConfig = (overrides = {}) => ({
 });
 
 const resolveJobTimeoutMs = (job, defaultTimeoutMs) => {
+    const maxTimeoutMs = parsePositiveInt(
+        process.env.MAX_JOB_TIMEOUT_MS,
+        DEFAULT_MAX_JOB_TIMEOUT_MS
+    );
     const override = job?.payload?.timeoutMs;
     if (Number.isInteger(override) && override > 0) {
-        return override;
+        return Math.min(maxTimeoutMs, Math.max(MIN_JOB_TIMEOUT_MS, override));
     }
     return defaultTimeoutMs;
 };

@@ -23,22 +23,28 @@ const withHealth = (worker, nowMs = Date.now(), thresholdMs = getStaleThresholdM
     };
 };
 
-const getAllWorkers = async () => {
-    const workers = await workerRepository.findAllWorkers();
-    const nowMs = Date.now();
+const getAllWorkers = async ({ limit } = {}) => {
+    const [workers, dbNow] = await Promise.all([
+        workerRepository.findAllWorkers({ limit }),
+        workerRepository.getDbNow(),
+    ]);
+    const nowMs = dbNow.getTime();
     const thresholdMs = getStaleThresholdMs();
 
     return workers.map((worker) => withHealth(worker, nowMs, thresholdMs));
 };
 
 const getWorkerById = async (id) => {
-    const worker = await workerRepository.findAllWorkerById(id);
+    const [worker, dbNow] = await Promise.all([
+        workerRepository.findAllWorkerById(id),
+        workerRepository.getDbNow(),
+    ]);
 
     if (!worker) {
         throw new ApiError(404, "Worker not found");
     }
 
-    return withHealth(worker);
+    return withHealth(worker, dbNow.getTime());
 };
 
 module.exports = {

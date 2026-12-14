@@ -150,6 +150,8 @@ export const authApi = {
         method: "POST",
         skipAuthRefresh: true,
       });
+    } catch {
+      // Clear local token even if server session already expired
     } finally {
       setAccessToken(null);
     }
@@ -158,6 +160,7 @@ export const authApi = {
 
 export const jobsApi = {
   list: () => apiRequest("/api/jobs"),
+  get: (id) => apiRequest(`/api/jobs/${id}`),
   create: (job) => apiRequest("/api/jobs", { method: "POST", body: job }),
   retry: (id) => apiRequest(`/api/jobs/${id}/retry`, { method: "PATCH" }),
 };
@@ -175,9 +178,39 @@ export const dlqApi = {
 export const metricsApi = {
   get: () => apiRequest("/api/metrics"),
   health: async () => {
-    const res = await fetch(`${API_BASE_URL}/health`, {
-      credentials: "include",
+    try {
+      const res = await fetch(`${API_BASE_URL}/health`, {
+        credentials: "include",
+      });
+      const payload = await parseResponse(res);
+      return {
+        ok: res.ok && payload?.database !== "disconnected",
+        status: res.status,
+        database: payload?.database || (res.ok ? "connected" : "disconnected"),
+        raw: payload,
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 0,
+        database: "unreachable",
+        raw: null,
+      };
+    }
+  },
+};
+
+export const usersApi = {
+  me: () => apiRequest("/api/users/me"),
+  updateProfile: (data) =>
+    apiRequest("/api/users/me", { method: "PATCH", body: data }),
+  changePassword: async (currentPassword, newPassword) => {
+    const res = await apiRequest("/api/users/change-password", {
+      method: "PATCH",
+      body: { currentPassword, newPassword },
+      skipAuthRefresh: true,
     });
-    return parseResponse(res);
+    setAccessToken(null);
+    return res;
   },
 };

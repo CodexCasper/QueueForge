@@ -1,14 +1,24 @@
 const jwt = require("jsonwebtoken");
+const { assertJwtSecrets } = require("./env");
 
 const JWT_ALGORITHM = "HS256";
+const JWT_ISSUER = "queueforge";
+const JWT_AUDIENCE = "queueforge-api";
 const DEFAULT_ACCESS_EXPIRES_IN = "15m";
 const DEFAULT_REFRESH_EXPIRES_IN = "7d";
 
 const generateAccessToken = (payload) => {
-    return jwt.sign(payload, process.env.JWT_ACCESS_SECRET, {
-        algorithm: JWT_ALGORITHM,
-        expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || DEFAULT_ACCESS_EXPIRES_IN,
-    });
+    const { accessSecret } = assertJwtSecrets();
+    return jwt.sign(
+        { ...payload, tokenType: "access" },
+        accessSecret,
+        {
+            algorithm: JWT_ALGORITHM,
+            issuer: JWT_ISSUER,
+            audience: JWT_AUDIENCE,
+            expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || DEFAULT_ACCESS_EXPIRES_IN,
+        }
+    );
 };
 
 /**
@@ -17,25 +27,49 @@ const generateAccessToken = (payload) => {
  * collide on the unique Session.tokenHash during rotation.
  */
 const generateRefreshToken = (payload) => {
-    return jwt.sign(payload, process.env.JWT_REFRESH_SECRET, {
-        algorithm: JWT_ALGORITHM,
-        expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || DEFAULT_REFRESH_EXPIRES_IN,
-    });
+    const { refreshSecret } = assertJwtSecrets();
+    return jwt.sign(
+        { ...payload, tokenType: "refresh" },
+        refreshSecret,
+        {
+            algorithm: JWT_ALGORITHM,
+            issuer: JWT_ISSUER,
+            audience: JWT_AUDIENCE,
+            expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || DEFAULT_REFRESH_EXPIRES_IN,
+        }
+    );
 };
 
 const verifyAccessToken = (token) => {
-    return jwt.verify(token, process.env.JWT_ACCESS_SECRET, {
+    const { accessSecret } = assertJwtSecrets();
+    const decoded = jwt.verify(token, accessSecret, {
         algorithms: [JWT_ALGORITHM],
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
     });
+    if (decoded?.tokenType !== "access") {
+        throw new Error("Invalid access token type");
+    }
+    return decoded;
 };
 
 const verifyRefreshToken = (token) => {
-    return jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
+    const { refreshSecret } = assertJwtSecrets();
+    const decoded = jwt.verify(token, refreshSecret, {
         algorithms: [JWT_ALGORITHM],
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
     });
+    if (decoded?.tokenType !== "refresh") {
+        throw new Error("Invalid refresh token type");
+    }
+    return decoded;
 };
 
 module.exports = {
+    JWT_ALGORITHM,
+    JWT_ISSUER,
+    JWT_AUDIENCE,
     generateAccessToken,
     generateRefreshToken,
     verifyAccessToken,

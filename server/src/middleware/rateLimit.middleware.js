@@ -6,10 +6,11 @@ const parsePositiveInt = (value, fallback) => {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
-const buildLimiter = ({ windowMs, limit, message }) =>
+const buildLimiter = ({ windowMs, limit, message, skip }) =>
     rateLimit({
         windowMs,
         limit,
+        skip,
         standardHeaders: "draft-7",
         legacyHeaders: false,
         // Route through the shared error handler so 429s use the standard
@@ -32,6 +33,7 @@ const createAuthLimiter = (overrides = {}) =>
             overrides.limit ?? process.env.AUTH_RATE_LIMIT_MAX,
             20
         ),
+        skip: overrides.skip,
         message: "Too many authentication attempts. Please try again later.",
     });
 
@@ -49,6 +51,7 @@ const createApiLimiter = (overrides = {}) =>
             overrides.limit ?? process.env.API_RATE_LIMIT_MAX,
             300
         ),
+        skip: overrides.skip,
         message: "Too many requests. Please try again later.",
     });
 

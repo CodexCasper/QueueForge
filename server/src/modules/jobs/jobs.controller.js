@@ -1,4 +1,5 @@
 const asyncHandler = require("../../utils/asyncHandler");
+const { parseLimitQuery } = require("../../utils/pagination");
 const jobsService = require("./jobs.service");
 
 const createJob = asyncHandler(async (req, res) => {
@@ -11,7 +12,8 @@ const createJob = asyncHandler(async (req, res) => {
 });
 
 const getAllJobs = asyncHandler(async (req, res) => {
-    const jobs = await jobsService.getAllJobs(req.user);
+    const limit = parseLimitQuery(req.query?.limit);
+    const jobs = await jobsService.getAllJobs(req.user, { limit });
 
     res.status(200).json({
         success: true,

@@ -1,4 +1,4 @@
-﻿const test = require("node:test");
+const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
@@ -93,7 +93,7 @@ test("1. Per-job execution timeout rejects hung jobs, triggers retry/backoff, an
     }
 
     const slowJob = await createTestJob({
-        payload: { delayMs: 500, timeoutMs: 40 },
+        payload: { delayMs: 500, timeoutMs: 100 },
         maxAttempts: 3,
     });
 
@@ -117,23 +117,25 @@ test("1. Per-job execution timeout rejects hung jobs, triggers retry/backoff, an
         },
     });
 
-    await waitForCondition(async () => {
-        const updated = await jobsRepository.findById(slowJob.id);
-        return (
-            updated.status === "PENDING" &&
-            updated.attempts === 1 &&
-            typeof updated.lastError === "string" &&
-            updated.lastError.includes("timed out after 40ms")
-        );
-    });
-
-    shutdownController.abort();
-    await workerPromise;
+    try {
+        await waitForCondition(async () => {
+            const updated = await jobsRepository.findById(slowJob.id);
+            return (
+                updated.status === "PENDING" &&
+                updated.attempts === 1 &&
+                typeof updated.lastError === "string" &&
+                updated.lastError.includes("timed out after 100ms")
+            );
+        });
+    } finally {
+        shutdownController.abort();
+        await workerPromise;
+    }
 
     const finalJob = await jobsRepository.findById(slowJob.id);
     assert.equal(finalJob.status, "PENDING");
     assert.equal(finalJob.attempts, 1);
-    assert.match(finalJob.lastError, /timed out after 40ms/);
+    assert.match(finalJob.lastError, /timed out after 100ms/);
 });
 
 test("2. Multi-slot worker concurrency processes multiple queued jobs concurrently without duplicate claims", async () => {

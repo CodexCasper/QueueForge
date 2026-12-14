@@ -1,270 +1,90 @@
-import { useMemo, useState } from "react";
-import { jobsApi } from "../api/client";
+import { useMemo, useState } from 'react'
+import { motion } from 'framer-motion'
+import { Inbox, RotateCcw, Search } from 'lucide-react'
+import { StatusBadge, PriorityBadge, Rel, Countdown } from './ui/Badges'
+import { sid, toMs } from '../lib/format'
 
-const STATUS_BADGES = {
-  PENDING: "bg-sky-500/15 text-sky-300 border-sky-500/30",
-  PROCESSING: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
-  COMPLETED: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  FAILED: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-};
+const TABS = [['ALL', 'All'], ['PENDING', 'Pending'], ['PROCESSING', 'Processing'], ['COMPLETED', 'Completed'], ['FAILED', 'Failed']]
+const BAR = { PENDING: '#F59E0B', PROCESSING: '#06B6D4', COMPLETED: '#10B981', FAILED: '#F43F5E' }
 
-export default function JobsPanel({ jobs, onRefresh }) {
-  const [jobName, setJobName] = useState("send-email");
-  const [payloadText, setPayloadText] = useState('{\n  "delayMs": 500\n}');
-  const [priority, setPriority] = useState(0);
-  const [maxAttempts, setMaxAttempts] = useState(3);
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [retryingId, setRetryingId] = useState(null);
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [query, setQuery] = useState("");
-
-  const filteredJobs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return jobs.filter((job) => {
-      if (statusFilter !== "ALL" && job.status !== statusFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        job.jobName.toLowerCase().includes(q) ||
-        job.id.toLowerCase().includes(q)
-      );
-    });
-  }, [jobs, statusFilter, query]);
-
-  const handleEnqueue = async (e) => {
-    e.preventDefault();
-    setFormError("");
-
-    let parsedPayload;
-    try {
-      parsedPayload = JSON.parse(payloadText);
-      if (
-        !parsedPayload ||
-        typeof parsedPayload !== "object" ||
-        Array.isArray(parsedPayload)
-      ) {
-        throw new Error("Payload must be a JSON object");
-      }
-    } catch (err) {
-      setFormError(err.message || "Invalid JSON payload");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      await jobsApi.create({
-        jobName: jobName.trim(),
-        payload: parsedPayload,
-        priority: Number(priority),
-        maxAttempts: Number(maxAttempts),
-      });
-      await onRefresh();
-    } catch (err) {
-      setFormError(err.message || "Failed to enqueue job");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRetry = async (id) => {
-    setActionError("");
-    setRetryingId(id);
-    try {
-      await jobsApi.retry(id);
-      await onRefresh();
-    } catch (err) {
-      setActionError(err.message || "Failed to retry job");
-    } finally {
-      setRetryingId(null);
-    }
-  };
+export default function JobsPanel({ jobs, loaded, admin, filter, setFilter, onOpen, onRetry, onEnqueue }) {
+  const [q, setQ] = useState('')
+  const counts = useMemo(() => {
+    const c = { ALL: jobs.length }
+    jobs.forEach((j) => { c[j.status] = (c[j.status] || 0) + 1 })
+    return c
+  }, [jobs])
+  const rows = useMemo(() => {
+    const s = q.trim().toLowerCase()
+    return jobs.filter((j) => (filter === 'ALL' || j.status === filter) && (!s || j.jobName.toLowerCase().includes(s) || j.id.toLowerCase().includes(s)))
+  }, [jobs, filter, q])
+  const shown = rows.slice(0, 80)
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 h-fit">
-        <h2 className="text-base font-semibold text-white mb-4">Enqueue Job</h2>
-
-        {formError && (
-          <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            {formError}
-          </div>
-        )}
-
-        <form onSubmit={handleEnqueue} className="space-y-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Job Name
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={100}
-              value={jobName}
-              onChange={(e) => setJobName(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Priority (-100..100)
-              </label>
-              <input
-                type="number"
-                min={-100}
-                max={100}
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Max Attempts (1..20)
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={maxAttempts}
-                onChange={(e) => setMaxAttempts(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              JSON Payload
-            </label>
-            <textarea
-              rows={5}
-              value={payloadText}
-              onChange={(e) => setPayloadText(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50 transition"
-          >
-            {submitting ? "Enqueuing..." : "Enqueue Job"}
-          </button>
-        </form>
+    <section aria-label="Jobs explorer">
+      <div className="mb-3 flex flex-wrap items-baseline gap-3">
+        <h2 className="m-0 font-display text-[15px] font-bold">{admin ? 'Jobs Explorer' : 'My Jobs'}</h2>
+        <span className="text-xs text-dim">{admin ? 'All jobs across the fleet, ordered by priority then FIFO' : 'Jobs you created, plus unowned legacy jobs'}</span>
       </div>
-
-      <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-base font-semibold text-white">
-            Jobs ({filteredJobs.length})
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              placeholder="Search name or ID..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="PENDING">PENDING</option>
-              <option value="PROCESSING">PROCESSING</option>
-              <option value="COMPLETED">COMPLETED</option>
-              <option value="FAILED">FAILED</option>
-            </select>
+      <div className="glass overflow-hidden rounded-2xl">
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/10 p-3">
+          <div className="relative min-w-[220px] max-w-sm flex-1">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dim" />
+            <input id="job-search" type="search" className="input !pl-9" placeholder="Search by job name or UUID" aria-label="Search jobs" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter by status">
+            {TABS.map(([k, l]) => (
+              <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className="relative flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition hover:text-white" style={{ color: filter === k ? '#fff' : '#93A0BA' }}>
+                {filter === k && <motion.span layoutId="job-tab" className="absolute inset-0 rounded-lg border border-line bg-[#17223a]" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
+                <span className="relative">{l}</span><span className={`relative font-mono text-[11px] ${filter === k ? 'text-run' : 'text-dim'}`}>{counts[k] || 0}</span>
+              </button>
+            ))}
           </div>
         </div>
 
-        {actionError && (
-          <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            {actionError}
+        {!loaded ? (
+          Array.from({ length: 6 }, (_, i) => <div key={i} className="flex gap-4 border-b border-white/5 p-4"><div className="skel h-4 flex-[2]" /><div className="skel h-4 flex-1" /><div className="skel h-4 flex-1" /><div className="skel h-4 flex-1" /></div>)
+        ) : rows.length === 0 ? (
+          <div className="px-5 py-12 text-center text-mut">
+            <Inbox size={34} className="mx-auto text-dim" />
+            <h3 className="mb-1 mt-3 text-[15px] font-semibold text-slate-100">{jobs.length ? 'No jobs match' : 'The queue is empty'}</h3>
+            <p className="mb-4 mt-0 text-sm">{jobs.length ? (q ? `Nothing matches "${q}" in this view.` : 'No jobs are in this state right now.') : 'Enqueue a job to watch it move through the pipeline.'}</p>
+            {jobs.length ? <button className="btn" onClick={() => { setQ(''); setFilter('ALL') }}>Clear filters</button> : <button className="btn btn-primary" onClick={onEnqueue}>Enqueue Job</button>}
           </div>
-        )}
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 text-slate-400">
-              <tr>
-                <th className="py-2 pr-3 font-medium">Job</th>
-                <th className="py-2 px-3 font-medium">Status</th>
-                <th className="py-2 px-3 font-medium">Priority</th>
-                <th className="py-2 px-3 font-medium">Attempts</th>
-                <th className="py-2 px-3 font-medium">Last Error</th>
-                <th className="py-2 pl-3 font-medium text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {filteredJobs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
-                    No matching jobs found.
-                  </td>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[860px] border-collapse">
+              <thead>
+                <tr className="border-b border-white/10 text-left text-[10.5px] uppercase tracking-[.09em] text-dim">
+                  {['Job', 'Status', 'Priority', 'Attempts', 'Created', 'Next run'].map((h) => <th key={h} className="whitespace-nowrap px-4 py-2.5 font-semibold">{h}</th>)}<th />
                 </tr>
-              ) : (
-                filteredJobs.map((job) => (
-                  <tr key={job.id} className="hover:bg-slate-800/30">
-                    <td className="py-2.5 pr-3">
-                      <div className="font-medium text-slate-200">
-                        {job.jobName}
+              </thead>
+              <tbody>
+                {shown.map((j) => (
+                  <tr key={j.id} tabIndex={0} onClick={() => onOpen(j.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(j.id)} className="cursor-pointer border-b border-white/5 transition last:border-0 hover:bg-info/5">
+                    <td className="max-w-[320px] px-4 py-3"><div className="break-words text-[13.5px] font-medium">{j.jobName}</div><div className="font-mono text-[11px] text-dim">{j.id}</div></td>
+                    <td className="px-4 py-3"><StatusBadge status={j.status} /></td>
+                    <td className="px-4 py-3"><PriorityBadge value={j.priority} /></td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[#0a101d]"><div className="h-full rounded-full transition-all" style={{ width: `${Math.min(100, (j.attempts / Math.max(1, j.maxAttempts)) * 100)}%`, background: BAR[j.status] }} /></div>
+                        <span className="font-mono text-xs tnum">{j.attempts}/{j.maxAttempts}</span>
                       </div>
-                      <div className="font-mono text-[11px] text-slate-500">
-                        {job.id}
-                      </div>
+                      {j.totalAttempts > j.attempts && <div className="font-mono text-[11px] text-dim">lifetime {j.totalAttempts}</div>}
                     </td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                          STATUS_BADGES[job.status] ||
-                          "bg-slate-800 text-slate-300 border-slate-700"
-                        }`}
-                      >
-                        {job.status}
-                      </span>
+                    <td className="px-4 py-3 text-xs text-mut"><Rel ts={j.createdAt} /></td>
+                    <td className="px-4 py-3 text-xs">
+                      {j.status === 'PENDING' ? <Countdown ts={j.nextRunAt} className={toMs(j.nextRunAt) > Date.now() ? 'text-wait' : 'text-mut'} /> : j.status === 'PROCESSING' ? <span className="font-mono text-run">lease v{j.leaseVersion}</span> : <span className="text-dim">–</span>}
                     </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-300">
-                      {job.priority}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-300">
-                      {job.attempts}/{job.maxAttempts}{" "}
-                      <span className="text-slate-500">
-                        (total {job.totalAttempts ?? job.attempts})
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 max-w-[200px] truncate text-rose-300/90">
-                      {job.lastError || "—"}
-                    </td>
-                    <td className="py-2.5 pl-3 text-right">
-                      {job.status === "FAILED" ? (
-                        <button
-                          type="button"
-                          disabled={retryingId === job.id}
-                          onClick={() => handleRetry(job.id)}
-                          className="rounded-md bg-amber-500/20 border border-amber-500/40 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/30 disabled:opacity-50"
-                        >
-                          {retryingId === job.id ? "Retrying..." : "Retry"}
-                        </button>
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
-                    </td>
+                    <td className="px-4 py-3 text-right">{j.status === 'FAILED' && <button className="btn btn-sm" onClick={(e) => { e.stopPropagation(); onRetry(j.id) }}><RotateCcw size={13} />Retry</button>}</td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+            {rows.length > shown.length && <div className="border-t border-white/10 px-4 py-2.5 text-xs text-dim">Showing the first {shown.length} of {rows.length} jobs. Narrow the search to see the rest.</div>}
+          </div>
+        )}
       </div>
-    </div>
-  );
+    </section>
+  )
 }

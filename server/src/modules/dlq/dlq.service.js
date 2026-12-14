@@ -1,8 +1,8 @@
 const ApiError = require("../../utils/ApiError");
 const dlqRepository = require("./dlq.repository");
 
-const getAllFailedJobs = async () => {
-    return await dlqRepository.findAll();
+const getAllFailedJobs = async ({ limit } = {}) => {
+    return await dlqRepository.findAll({ limit });
 };
 
 const deleteFailedJob = async (id) => {
