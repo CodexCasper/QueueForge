@@ -19,7 +19,7 @@ const authenticate = require("./middleware/auth.middleware");
 const authorize = require("./middleware/role.middleware");
 const { getPrometheusMetrics } = require("./modules/metrics/metrics.controller");
 const { createAuthLimiter, createApiLimiter } = require("./middleware/rateLimit.middleware");
-const { getCorsOptions } = require("./config/cors");
+const { isAllowedCorsOrigin } = require("./config/env");
 const prisma = require("./config/prisma");
 const ApiError = require("./utils/ApiError");
 
@@ -33,7 +33,14 @@ if (process.env.TRUST_PROXY) {
 
 //Middlewares
 app.use(helmet());
-app.use(cors(getCorsOptions()));
+app.use(
+    cors({
+        origin: (origin, callback) => {
+            callback(null, isAllowedCorsOrigin(origin));
+        },
+        credentials: true,
+    })
+);
 app.use(express.json({ limit: "64kb" }));
 app.use(cookieParser());
 app.use(requestIdMiddleware);

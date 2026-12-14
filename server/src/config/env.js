@@ -4,6 +4,38 @@ const MIN_DB_POOL_MAX = 1;
 const MAX_DB_POOL_MAX = 100;
 
 const PLACEHOLDER_PREFIXES = ["change_me_", "replace_with_"];
+const DEFAULT_CORS_ORIGIN = "http://localhost:5173";
+const VERCEL_ORIGIN_REGEX = /^https:\/\/queue-forge(?:-[a-z0-9-]+)?\.vercel\.app$/;
+
+const normalizeOrigin = (origin) => origin.trim().replace(/\/+$/, "");
+
+const getCorsOrigins = () => {
+    const combined = [process.env.CORS_ORIGINS, process.env.CORS_ORIGIN]
+        .filter((value) => typeof value === "string" && value.trim().length > 0)
+        .join(",");
+
+    const origins = combined
+        .split(",")
+        .map(normalizeOrigin)
+        .filter((origin) => origin && origin !== "*");
+
+    const unique = Array.from(new Set(origins));
+    return unique.length > 0 ? unique : [DEFAULT_CORS_ORIGIN];
+};
+
+const isAllowedCorsOrigin = (origin) => {
+    if (!origin) {
+        return true;
+    }
+    const normalized = normalizeOrigin(String(origin));
+    if (!normalized || normalized === "*") {
+        return false;
+    }
+    return (
+        getCorsOrigins().includes(normalized) ||
+        VERCEL_ORIGIN_REGEX.test(normalized)
+    );
+};
 
 const getAccessSecret = () =>
     process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET || "";
@@ -84,6 +116,9 @@ module.exports = {
     assertJwtSecrets,
     getDbPoolMax,
     validateServerEnv,
+    getCorsOrigins,
+    isAllowedCorsOrigin,
+    VERCEL_ORIGIN_REGEX,
     MIN_PROD_SECRET_LENGTH,
     DEFAULT_DB_POOL_MAX,
 };
